@@ -63,8 +63,8 @@ Chrome extensions can't change Chrome's own windows, so a few things work differ
   Little Window. The tab shows in your main window for a moment first. It isn't reloaded, so one-time sign-in
   links still work. Left alone: tabs you reopen with ⌘⇧T, tabs restored in the first 10 seconds after Chrome
   starts, and links that launch Chrome when it isn't running. It can get it wrong now and then: a link from
-  another app arriving while you're already in Chrome stays a tab, and a tab another extension opens in the
-  second after you switch back to Chrome can be caught. This was worked out on macOS; some Linux window
+  another app arriving while you're already in Chrome stays a tab, and a new tab opened in the second after
+  you switch back to Chrome (a link that opens in a new tab, or one another extension opens) can be caught. This was worked out on macOS; some Linux window
   managers report focus differently and may trigger it when you switch Chrome windows.
 - **⌘-click only catches real links.** Links a site opens with its own JavaScript, and `#` links that a web app
   handles itself, open as they normally would. On other links Chromarc takes the click before the page's own
