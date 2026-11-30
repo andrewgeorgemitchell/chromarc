@@ -525,8 +525,19 @@ async function openFromRequest(url, sender) {
     return true;
   }
   if (!sender.tab || !isWebUrl(url)) return false;
-  // Checked live, not from cmdClickActive, in case access was just revoked.
-  if (!(await getAddons()).cmdClick || !(await hasWebAccess())) return false;
+  // Checked live, not from cmdClickActive, in case access was just turned off.
+  // The page has already cancelled the click, so do what ⌘-click normally
+  // does: open a background tab next to it.
+  if (!(await getAddons()).cmdClick || !(await hasWebAccess())) {
+    await chrome.tabs.create({
+      url,
+      windowId: sender.tab.windowId,
+      index: sender.tab.index + 1,
+      openerTabId: sender.tab.id,
+      active: false,
+    });
+    return true;
+  }
   if (await isLittleWindow(sender.tab.windowId)) {
     await openInMainWindow(url, { active: false });
   } else {
@@ -559,6 +570,13 @@ function noteFocus(windowId) {
   return focusQueue;
 }
 
+function snapshotFocus() {
+  let resolve;
+  const snapshot = new Promise((r) => (resolve = r));
+  focusQueue = focusQueue.then(async () => resolve(await chrome.storage.session.get([FOCUS_KEY, SESSION_START_KEY])));
+  return snapshot;
+}
+
 // Chrome doesn't say where a new tab came from. A link clicked in another app
 // shows up as a tab starting a fresh navigation (no address yet; a reopened
 // tab already has one) while Chrome is in the background or within a moment
@@ -567,13 +585,16 @@ function noteFocus(windowId) {
 // startup and tabs Chromarc opens itself are left alone.
 async function catchLinkFromOtherApp(tab) {
   const createdAt = Date.now();
+  // Taken in line with the focus updates already queued, before any await, so
+  // later focus changes (an Alt-Tab, a window switch) can't change the answer.
+  const snapshot = snapshotFocus();
   const url = tab.pendingUrl;
   // Links from other apps open as the active tab; background tabs that other
   // extensions create are left alone.
   if (!tab.active || tab.url || !isWebUrl(url) || ownTabUrls.has(url)) return false;
   if (!(await getAddons()).externalLinks || !(await hasWebAccess())) return false;
 
-  const stored = await chrome.storage.session.get([FOCUS_KEY, SESSION_START_KEY]);
+  const stored = await snapshot;
   const sessionStart = stored[SESSION_START_KEY];
   if (!sessionStart || createdAt - sessionStart < STARTUP_GRACE_MS) return false;
   const focus = stored[FOCUS_KEY];

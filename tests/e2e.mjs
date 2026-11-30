@@ -382,11 +382,24 @@ try {
         };
       });
       assert.deepEqual(state, { registered: 0, active: false });
-      // A ⌘-click message from a page is ignored too.
-      const opened = await sw.evaluate(() =>
-        openFromRequest('https://example.com/', { tab: { id: 1, windowId: 1 } }).then((w) => Boolean(w)),
-      );
-      assert.equal(opened, false);
+      // A ⌘-click that reaches the worker anyway opens a normal background tab.
+      const result = await sw.evaluate(async () => {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        const before = (await chrome.windows.getAll({ windowTypes: ['popup'] })).length;
+        const opened = await openFromRequest('https://example.com/', { tab });
+        // This phase has no "tabs" permission, so tab URLs are hidden: look for the
+        // new inactive tab right after the sender instead.
+        const tabs = await chrome.tabs.query({ windowId: tab.windowId });
+        const next = tabs.find((t) => t.index === tab.index + 1);
+        const backgroundTab = Boolean(next && !next.active && next.openerTabId === tab.id);
+        if (next) await chrome.tabs.remove(next.id);
+        return {
+          opened,
+          popups: (await chrome.windows.getAll({ windowTypes: ['popup'] })).length - before,
+          backgroundTab,
+        };
+      });
+      assert.deepEqual(result, { opened: true, popups: 0, backgroundTab: true });
     });
   } finally {
     await real.close();

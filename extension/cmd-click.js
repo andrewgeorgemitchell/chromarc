@@ -50,13 +50,12 @@ if (!globalThis.chromarcCmdClick) {
       // Stop the page's own handlers too, so a web app can't also open a tab.
       event.preventDefault();
       event.stopImmediatePropagation();
-      // If Chromarc turns out to be off (say, access was just revoked), open the
-      // link in a tab as the click would have.
-      const fallback = () => window.open(url.href, '_blank', 'noopener');
+      // If the add-on was just turned off, Chromarc opens a normal background
+      // tab instead. Only if Chromarc can't be reached at all does the page
+      // open the link itself (Chrome may block that once the click is stale).
       chrome.runtime
         .sendMessage({ target: 'background', type: 'open-little-window', url: url.href })
-        .then((response) => response?.opened || fallback())
-        .catch(fallback);
+        .catch(() => window.open(url.href, '_blank', 'noopener'));
     },
     true,
   );

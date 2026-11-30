@@ -53,6 +53,14 @@ await sleep(2000);
 const windows = await sw.evaluate(async () => (await chrome.windows.getAll({ populate: true })).map((w) => ({ type: w.type, tabs: w.tabs.map((t) => t.url) })));
 console.log(JSON.stringify(windows, null, 1));
 console.log('hits:', JSON.stringify(hits));
+const inPopups = windows.filter((w) => w.type === 'popup').flatMap((w) => w.tabs);
+const expected = [`${origin}/real-external?token=1`, `${origin}/second-external`];
+const ok =
+  expected.every((u) => inPopups.includes(u)) &&
+  hits['/real-external?token=1'] === 1 &&
+  hits['/second-external'] === 1;
+console.log(ok ? 'PASS: both links moved into Little Windows and loaded once.' : 'FAIL');
+process.exitCode = ok ? 0 : 1;
 await browser.close();
 server.close();
 rmSync(scratch, { recursive: true });

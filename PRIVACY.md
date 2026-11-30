@@ -24,7 +24,10 @@ What Chromarc handles:
   runs a script on web pages that only reacts to ⌘-clicks (Ctrl-clicks) on links and passes that link's address
   to Chromarc to open in a Little Window. The links-from-other-apps add-on looks at the address of each new tab
   to decide whether to move it to a Little Window. Chromarc stores your add-on choices with Chrome's synced
-  settings (`chrome.storage.sync`), and the time Chrome last came to the front for the current session only.
+  settings (`chrome.storage.sync`).
+- **Window focus timing.** Chromarc keeps the time Chrome's windows last gained or lost focus, for the current
+  browser session only (`chrome.storage.session`, cleared when Chrome quits). It does this whether or not the
+  add-ons are on, and it never leaves your computer.
   It keeps no record of the pages or links.
 
 With the add-ons off, Chromarc can't read your pages, history or other tabs in the background.
