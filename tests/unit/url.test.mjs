@@ -51,8 +51,8 @@ test('typed hosts and ports are kept as typed', () => {
   assert.deepEqual(resolveInput('example.com:80'), url('https://example.com:80/'));
   assert.deepEqual(resolveInput('example.com:8443/x'), url('https://example.com:8443/x'));
   assert.deepEqual(resolveInput('[::1]:3000'), url('http://[::1]:3000/'));
-  assert.deepEqual(resolveInput('127.1'), url('http://127.0.0.1/'));
-  assert.deepEqual(resolveInput('127.0.0.1.'), url('http://127.0.0.1/'));
+  assert.deepEqual(resolveInput('127.1'), search('127.1'));
+  assert.deepEqual(resolveInput('94110.'), search('94110.'));
 });
 
 test('scheme without slashes', () => {
@@ -64,8 +64,21 @@ test('scheme without slashes', () => {
 test('international and unusual hosts', () => {
   assert.equal(resolveInput('उदाहरण.भारत').kind, 'url');
   assert.equal(resolveInput('例え。テスト').kind, 'url');
-  assert.deepEqual(resolveInput('example.com\\path'), url('https://example.com/path'));
   assert.deepEqual(resolveInput('example.com.'), url('https://example.com./'));
   assert.deepEqual(resolveInput('localhost.'), url('http://localhost./'));
   assert.deepEqual(resolveInput('EXAMPLE.COM/Path'), url('https://example.com/Path'));
+});
+
+test('only text matching the address grammar opens', () => {
+  const unsupported = (text) => ({ kind: 'unsupported', text });
+  assert.deepEqual(resolveInput('sftp://user:pass@host.example/x'), unsupported('sftp://user:pass@host.example/x'));
+  assert.deepEqual(resolveInput('com.vendor.app://sign-in?code=1'), unsupported('com.vendor.app://sign-in?code=1'));
+  assert.deepEqual(resolveInput('/example.com/reset?token=1'), search('/example.com/reset?token=1'));
+  assert.deepEqual(resolveInput('//example.com/x'), search('//example.com/x'));
+  assert.deepEqual(resolveInput('example%2ecom'), search('example%2ecom'));
+  assert.deepEqual(resolveInput('example.com\\path'), search('example.com\\path'));
+  assert.deepEqual(resolveInput('C:\\Users\\me'), search('C:\\Users\\me'));
+  assert.deepEqual(resolveInput('http:123'), unsupported('http:123'));
+  assert.deepEqual(resolveInput('https:/x'), unsupported('https:/x'));
+  assert.deepEqual(resolveInput('-bad.com'), search('-bad.com'));
 });
