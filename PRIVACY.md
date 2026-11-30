@@ -13,8 +13,9 @@ What Chromarc handles:
 - **Links you open in a Little Window.** Chromarc opens the link in a small Chrome window. It remembers the ids of
   the Little Windows it opened until you close Chrome, so it knows which windows they are. It doesn't record
   their addresses.
-- **What you type in a Little Window.** A web address (http or https) opens in that window. Other kinds of
-  address, such as `file:` or `ftp://`, are refused and go nowhere. Anything that isn't an address is a search:
+- **What you type in a Little Window.** A web address (http or https) opens in that window. Anything written
+  with `://` but another scheme (such as `ftp://`), and a short list of other schemes such as `file:`,
+  `javascript:` and `mailto:`, is refused and goes nowhere. Everything else is a search:
   Chrome sends it to the search engine you've chosen in Chrome's settings, the same as typing it in Chrome's
   address bar, and that search engine's own privacy policy applies. Chromarc doesn't keep a copy.
 

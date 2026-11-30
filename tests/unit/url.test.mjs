@@ -82,3 +82,13 @@ test('only text matching the address grammar opens', () => {
   assert.deepEqual(resolveInput('https:/x'), unsupported('https:/x'));
   assert.deepEqual(resolveInput('-bad.com'), search('-bad.com'));
 });
+
+test('the parsed host must be the kind of host that was typed', () => {
+  const sneaky = '94110.\u3164\u3164';
+  assert.deepEqual(resolveInput(sneaky), search(sneaky));
+  assert.deepEqual(
+    resolveInput('https:example.com:65536/reset?token=1'),
+    { kind: 'unsupported', text: 'https:example.com:65536/reset?token=1' },
+  );
+  assert.deepEqual(resolveInput('app。localhost:3000'), url('http://app.localhost:3000/'));
+});
