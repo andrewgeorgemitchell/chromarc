@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Chromarc</title>
+    <link rel="icon" href="icons/icon-32.png" />
+    <link rel="stylesheet" href="setup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon-48.png" alt="" width="24" height="24" />
+      <h1>Chromarc</h1>
+    </header>
+    <ul id="shortcuts"></ul>
+    <p id="missing" hidden>
+      Chrome won't give an extension a shortcut it already uses, and it uses ⌘⇧C (Ctrl+Shift+C on Windows and Linux)
+      for the DevTools element picker. To take it over, click <b>Change shortcuts</b>, then the pencil next to
+      <i>Copy the current page's URL</i>, and press ⌘⇧C.
+    </p>
+    <div class="actions">
+      <button id="little" type="button">Open Little Window</button>
+      <button id="edit" type="button" class="secondary">Change shortcuts</button>
+    </div>
+    <script src="setup.js"></script>
+  </body>
+</html>

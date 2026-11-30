@@ -1,0 +1,96 @@
+# Chromarc
+
+<img src="extension/icons/icon-128.png" alt="" width="64" align="right" />
+
+Chromarc is a Chrome extension that adds two things from the [Arc browser](https://arc.net) to Chrome:
+
+- **Copy URL.** Press ⌘⇧C (Ctrl+Shift+C on Windows and Linux) to copy the current page's address. A small
+  "Copied URL to clipboard" toast confirms it.
+- **Little Window.** A small window with no tabs or toolbar for a quick search or a link you don't want
+  cluttering your tabs. Press ⌥⇧N (Alt+Shift+N) to open one, or right-click a link and choose **Open link in
+  Little Window**. If you want to keep the page, press ⌥⇧O (Alt+Shift+O) or right-click and choose **Open in
+  main window**.
+
+It has no tracking or analytics and makes no network requests of its own.
+
+## Install
+
+Chromarc isn't on the Chrome Web Store yet. To install it from source:
+
+1. Download this repository (or `git clone` it).
+2. Open `chrome://extensions` and turn on **Developer mode** (top right).
+3. Click **Load unpacked** and choose the `extension` folder.
+
+### Set ⌘⇧C yourself
+
+Chrome won't give an extension a shortcut that Chrome already uses, and it uses ⌘⇧C for the DevTools element
+picker. So Chromarc's copy shortcut starts out unset, and a setup page opens when you install it. To set it:
+
+1. Open `chrome://extensions/shortcuts`.
+2. Find **Copy the current page's URL** under Chromarc, click the pencil and press ⌘⇧C.
+
+After that, ⌘⇧C copies the URL instead of opening the element picker. You can still open the picker with ⌘⌥C.
+Click the Chromarc icon in the toolbar any time to see which shortcuts are set.
+
+## Shortcuts
+
+| Action                       | macOS | Windows / Linux | Arc    |
+| ---------------------------- | ----- | --------------- | ------ |
+| Copy the current page's URL  | ⌘⇧C\* | Ctrl+Shift+C\*  | ⌘⇧C    |
+| Open a Little Window         | ⌥⇧N   | Alt+Shift+N     | ⌘⌥N    |
+| Move a Little Window's page to your main window | ⌥⇧O | Alt+Shift+O | ⌘O |
+
+\* You have to set this one yourself (see above).
+
+Chrome doesn't let extensions use ⌘⌥ (Command+Option) shortcuts, even when you set them by hand, which is why the
+Little Window shortcuts differ from Arc's. You can change any of them on `chrome://extensions/shortcuts`.
+
+## How it differs from Arc
+
+Chrome extensions can't change Chrome's own windows, so a few things work differently:
+
+- **Moving a page to your main window reloads it.** Chrome won't move a tab out of a popup window, so Chromarc
+  opens the same address in your main window and closes the Little Window. Scroll position and anything you
+  typed into the page are lost.
+- **Links from other apps open in a normal tab.** Arc can catch links you click in Slack or Mail and show them
+  in Little Arc. An extension can't tell those apart from tabs you open yourself.
+- **The toast doesn't appear everywhere.** Chrome doesn't let extensions draw on `chrome://` pages, the Chrome
+  Web Store or the Little Window's start page. There the copy still works, and a ✓ flashes on the Chromarc
+  toolbar icon instead.
+
+## Permissions
+
+| Permission       | Why                                                                                     |
+| ---------------- | --------------------------------------------------------------------------------------- |
+| `activeTab`      | Read the current page's address, and only when you press a Chromarc shortcut or menu item |
+| `clipboardWrite` | Put the address on the clipboard                                                        |
+| `offscreen`      | Do the clipboard write from a hidden extension page, since the background worker has no DOM |
+| `scripting`      | Show the "Copied" toast on the page                                                     |
+| `contextMenus`   | The right-click menu items                                                              |
+| `search`         | Send what you type in a Little Window to your default search engine                    |
+| `storage`        | Remember which windows are Little Windows                                               |
+
+Chromarc can't read your pages or browsing history in the background.
+
+## Development
+
+The extension is plain JavaScript with no build step. Edit files in `extension/`, then click the reload icon on
+Chromarc's card in `chrome://extensions`.
+
+```sh
+pnpm install     # downloads Chrome for Testing for the end-to-end tests
+pnpm test        # unit tests
+pnpm test:e2e    # loads the extension in headless Chrome and checks each feature
+pnpm icons       # re-renders the PNG icons from extension/icons/icon.svg
+pnpm zip         # packs extension/ into dist/ for the Chrome Web Store
+```
+
+The end-to-end test can't press the real shortcuts: Chrome only grants `activeTab` after a real key press or
+click. So it loads a copy of the extension with extra permissions and calls the same functions the shortcuts
+call.
+
+Ideas and pull requests are welcome.
+
+## License
+
+[MIT](LICENSE). Chromarc isn't affiliated with or endorsed by The Browser Company. Arc is their trademark.

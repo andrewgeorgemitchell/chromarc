@@ -1,0 +1,17 @@
+{
+  "name": "chromarc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Arc-style extras for Chrome: copy the page URL with ⌘⇧C and open pages in a Little Window.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/unit/",
+    "test:e2e": "node tests/e2e.mjs",
+    "icons": "node scripts/render-icons.mjs",
+    "zip": "node scripts/zip.mjs"
+  },
+  "devDependencies": {
+    "puppeteer": "^25.19.0"
+  }
+}

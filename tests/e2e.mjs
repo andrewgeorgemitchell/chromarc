@@ -1,0 +1,182 @@
+// End-to-end check in a real Chrome (Chrome for Testing, headless).
+//
+// Chrome can't press an extension's keyboard shortcut from a test, and the
+// activeTab grant only comes with a real key press or click. So this loads a
+// copy of the extension with "tabs" and "<all_urls>" added, then calls the
+// same functions the shortcuts call from inside the service worker.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer';
+
+const source = fileURLToPath(new URL('../extension/', import.meta.url));
+const scratch = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'chromarc-e2e-'));
+const extensionDir = join(scratch, 'extension');
+cpSync(source, extensionDir, { recursive: true });
+const manifest = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8'));
+manifest.permissions.push('tabs');
+manifest.host_permissions = ['<all_urls>'];
+writeFileSync(join(extensionDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+
+const server = createServer((req, res) => {
+  res.setHeader('content-type', 'text/html');
+  // A strict CSP, to check the toast still renders on locked-down pages.
+  res.setHeader('content-security-policy', "default-src 'none'; style-src 'none'; script-src 'none'");
+  res.end(`<!doctype html><title>${req.url}</title><a href="/linked">link</a><p>${req.url}</p>`);
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+// On macOS, keep whatever text you had on the clipboard.
+const savedClipboard = process.platform === 'darwin' ? execFileSync('pbpaste', { encoding: 'utf8' }) : null;
+
+const browser = await puppeteer.launch({ headless: true, pipe: true, enableExtensions: [extensionDir] });
+let failed = false;
+
+async function step(name, fn) {
+  try {
+    await fn();
+    console.log(`✔ ${name}`);
+  } catch (error) {
+    failed = true;
+    console.log(`✘ ${name}\n  ${error.stack?.split('\n').slice(0, 3).join('\n  ')}`);
+  }
+}
+
+const until = async (fn, what, timeout = 5000) => {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await fn();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+};
+
+try {
+  const workerTarget = await browser.waitForTarget(
+    (target) => target.type() === 'service_worker' && target.url().endsWith('/background.js'),
+  );
+  const sw = await workerTarget.worker();
+  const extensionId = new URL(workerTarget.url()).host;
+  const call = (fn, ...args) => sw.evaluate(fn, ...args);
+
+  const page = await browser.newPage();
+  await page.goto(`${origin}/hello?x=1`);
+  await page.bringToFront();
+  await browser.defaultBrowserContext().overridePermissions(origin, ['clipboard-read', 'clipboard-write']);
+  const readClipboard = async (p = page) => {
+    await p.bringToFront();
+    return p.evaluate(() => navigator.clipboard.readText());
+  };
+
+  await step('suggested shortcuts', async () => {
+    const commands = await call(() => chrome.commands.getAll());
+    for (const command of commands) console.log(`    ${command.name}: ${command.shortcut || '(not assigned)'}`);
+    assert.deepEqual(commands.map((c) => c.name).filter((n) => n !== '_execute_action').sort(), ['copy-url', 'little-window-to-main', 'open-little-window']);
+  });
+
+  await step('copy URL writes the clipboard and shows a toast', async () => {
+    const ok = await call(async (url) => copyTabUrl((await chrome.tabs.query({ url }))[0]), `${origin}/hello?x=1`);
+    assert.equal(ok, true);
+    assert.equal(await readClipboard(), `${origin}/hello?x=1`);
+    assert.equal(await page.evaluate(() => !!document.getElementById('chromarc-toast')), true);
+    await until(() => page.evaluate(() => !document.getElementById('chromarc-toast')), 'toast to go away');
+  });
+
+  await step('copy URL on a chrome:// page falls back to the badge', async () => {
+    const settings = await browser.newPage();
+    await settings.goto('chrome://version');
+    const ok = await call(async () => copyTabUrl((await chrome.tabs.query({ url: 'chrome://version/' }))[0]));
+    assert.equal(ok, true);
+    assert.equal(await readClipboard(), 'chrome://version/');
+    await settings.close();
+  });
+
+  let little;
+  await step('Little Window opens as a popup and loads a typed address', async () => {
+    little = await call(() => openLittleWindow());
+    assert.equal(little.type, 'popup');
+    const target = await browser.waitForTarget((t) => t.url() === `chrome-extension://${extensionId}/little.html`);
+    const littlePage = await target.page();
+    await littlePage.waitForSelector('#query');
+    await littlePage.type('#query', `${origin.replace('http://', '')}/typed`);
+    await Promise.all([littlePage.waitForNavigation(), littlePage.keyboard.press('Enter')]);
+    assert.equal(littlePage.url(), `${origin}/typed`);
+    assert.deepEqual(await call(() => getLittleWindowIds()), [little.id]);
+  });
+
+  await step('copy URL works inside a Little Window', async () => {
+    await call(async (id) => copyTabUrl((await chrome.tabs.query({ windowId: id }))[0]), little.id);
+    assert.equal(await readClipboard(), `${origin}/typed`);
+  });
+
+  await step('a search typed in a Little Window goes to the default search engine', async () => {
+    const win = await call(() => openLittleWindow());
+    const target = await browser.waitForTarget(
+      (t) => t.url() === `chrome-extension://${extensionId}/little.html` && t.type() === 'page',
+    );
+    const littlePage = await target.page();
+    await littlePage.waitForSelector('#query');
+    await littlePage.type('#query', 'chromarc test query');
+    await littlePage.keyboard.press('Enter');
+    const url = await until(async () => {
+      const [tab] = await call((id) => chrome.tabs.query({ windowId: id }), win.id);
+      const current = tab.pendingUrl || tab.url;
+      return current.includes('chromarc') && !current.startsWith('chrome-extension://') && current;
+    }, 'search navigation');
+    console.log(`    searched: ${url}`);
+    await call((id) => chrome.windows.remove(id), win.id);
+  });
+
+  await step('open in main window reopens the page there and closes the Little Window', async () => {
+    const moved = await call(async (id) => littleWindowToMain((await chrome.tabs.query({ windowId: id }))[0]), little.id);
+    assert.equal(moved, true);
+    const windows = await call(() => chrome.windows.getAll({ populate: true }));
+    assert.equal(
+      windows.some((w) => w.id === little.id),
+      false,
+    );
+    const main = windows.find((w) => w.type === 'normal' && w.tabs.some((t) => (t.pendingUrl || t.url) === `${origin}/typed`));
+    assert.ok(main, 'page should be open in a normal window');
+    await until(async () => (await call(() => getLittleWindowIds())).length === 0, 'Little Window id cleanup');
+  });
+
+  await step('open in main window ignores normal windows', async () => {
+    const moved = await call(async (url) => littleWindowToMain((await chrome.tabs.query({ url }))[0]), `${origin}/hello?x=1`);
+    assert.equal(moved, false);
+  });
+
+  await step('right-click > Open link in Little Window', async () => {
+    const win = await call(
+      (info) => handleMenuClick(info),
+      { menuItemId: 'open-link-in-little-window', linkUrl: `${origin}/linked` },
+    );
+    assert.equal(win.type, 'popup');
+    const [tab] = await call((id) => chrome.tabs.query({ windowId: id }), win.id);
+    assert.equal(tab.pendingUrl || tab.url, `${origin}/linked`);
+    const ignored = await call(
+      (info) => handleMenuClick(info),
+      { menuItemId: 'open-link-in-little-window', linkUrl: 'javascript:alert(1)' },
+    );
+    assert.equal(ignored, undefined);
+  });
+} finally {
+  await browser.close();
+  server.close();
+  rmSync(scratch, { recursive: true });
+  if (savedClipboard !== null) {
+    const now = execFileSync('pbpaste', { encoding: 'utf8' });
+    if (now !== savedClipboard) {
+      execFileSync('pbcopy', { input: savedClipboard });
+      console.log('(restored your clipboard text)');
+    }
+  }
+}
+
+if (failed) process.exit(1);
+console.log('All end-to-end checks passed.');

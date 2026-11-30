@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Little Window</title>
+    <link rel="icon" href="icons/icon-32.png" />
+    <link rel="stylesheet" href="little.css" />
+  </head>
+  <body>
+    <main>
+      <form id="go" autocomplete="off">
+        <input id="query" type="text" name="q" placeholder="Search or enter URL" aria-label="Search or enter URL" autofocus spellcheck="false" />
+      </form>
+      <p class="hint">
+        <kbd>Enter</kbd> to go · <kbd>Esc</kbd> to close · <span id="to-main-hint"></span>
+      </p>
+    </main>
+    <script type="module" src="little.js"></script>
+  </body>
+</html>
