@@ -9,7 +9,8 @@ Chromarc is a Chrome extension that brings [Arc](https://arc.net)'s quick ways o
 - **Little Window.** A small window with no tabs or toolbar for a quick search or a link you don't want
   cluttering your tabs. Press ⌥⇧N (Alt+Shift+N) to open one, or right-click a link and choose **Open link in
   Little Window**. If you want to keep the page, press ⌥⇧O (Alt+Shift+O) or right-click and choose **Open in
-  main window**. The page moves as it is, keeping its scroll position and anything you typed.
+  main window**. The page moves as it is, keeping its scroll position and anything you typed. (If Chrome refuses the move,
+  Chromarc opens the address in your main window instead, and that state is lost.)
 
 Two optional add-ons, off until you turn them on in the toolbar popup:
 

@@ -44,6 +44,12 @@ await sleep(800);
 console.log('focus before open:', JSON.stringify(await sw.evaluate(() => chrome.storage.session.get('chromeFocus'))));
 execFileSync('open', ['-a', app, `${origin}/real-external?token=1`]);
 await sleep(2000);
+// A second link in the same session, after switching away again.
+execFileSync('osascript', ['-e', 'tell application "Finder" to activate']);
+await sleep(800);
+console.log('focus before second open:', JSON.stringify(await sw.evaluate(() => chrome.storage.session.get('chromeFocus'))));
+execFileSync('open', ['-a', app, `${origin}/second-external`]);
+await sleep(2000);
 const windows = await sw.evaluate(async () => (await chrome.windows.getAll({ populate: true })).map((w) => ({ type: w.type, tabs: w.tabs.map((t) => t.url) })));
 console.log(JSON.stringify(windows, null, 1));
 console.log('hits:', JSON.stringify(hits));

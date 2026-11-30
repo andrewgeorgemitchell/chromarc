@@ -172,6 +172,17 @@ try {
     assert.equal(moved, false);
   });
 
+  await step("the setup tab's Open Little Window button works", async () => {
+    const setup = await browser.newPage();
+    await setup.goto(`chrome-extension://${extensionId}/setup.html`);
+    const before = (await call(() => chrome.windows.getAll({ windowTypes: ['popup'] }))).length;
+    await setup.click('#little');
+    await until(async () => (await call(() => chrome.windows.getAll({ windowTypes: ['popup'] }))).length === before + 1, 'Little Window');
+    const ids = await call(() => getLittleWindowIds());
+    await call((id) => chrome.windows.remove(id), ids.at(-1));
+    await setup.close();
+  });
+
   await step('right-click > Open link in Little Window', async () => {
     const win = await call(
       (info) => handleMenuClick(info),
@@ -267,7 +278,7 @@ try {
     call(async (u, f) => {
       await chrome.storage.session.set({
         sessionStartedAt: 1,
-        chromeFocus: { windowId: f.windowId, at: Date.now() - f.ago, fromOutside: f.fromOutside },
+        chromeFocus: { windowId: f.windowId, at: Date.now() - f.ago, cameBackAt: f.fromOutside ? Date.now() - f.ago : undefined },
       });
       return (await chrome.tabs.create({ url: u, active: true })).id;
     }, url, focus);

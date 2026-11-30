@@ -50,7 +50,13 @@ if (!globalThis.chromarcCmdClick) {
       // Stop the page's own handlers too, so a web app can't also open a tab.
       event.preventDefault();
       event.stopImmediatePropagation();
-      chrome.runtime.sendMessage({ target: 'background', type: 'open-little-window', url: url.href }).catch(() => {});
+      // If Chromarc turns out to be off (say, access was just revoked), open the
+      // link in a tab as the click would have.
+      const fallback = () => window.open(url.href, '_blank', 'noopener');
+      chrome.runtime
+        .sendMessage({ target: 'background', type: 'open-little-window', url: url.href })
+        .then((response) => response?.opened || fallback())
+        .catch(fallback);
     },
     true,
   );
