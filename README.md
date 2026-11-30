@@ -2,7 +2,7 @@
 
 <img src="extension/icons/icon-128.png" alt="" width="64" align="right" />
 
-Chromarc is a Chrome extension that adds two things from the [Arc browser](https://arc.net) to Chrome:
+Chromarc is a Chrome extension that brings [Arc](https://arc.net)'s quick ways of handling links to Chrome:
 
 - **Copy URL.** Press ⌘⇧C (Ctrl+Shift+C on Windows and Linux) to copy the current page's address. A small
   "Copied URL to clipboard" toast confirms it.
@@ -11,7 +11,7 @@ Chromarc is a Chrome extension that adds two things from the [Arc browser](https
   Little Window**. If you want to keep the page, press ⌥⇧O (Alt+Shift+O) or right-click and choose **Open in
   main window**.
 
-It has no tracking or analytics and makes no network requests of its own.
+It has no tracking or analytics and makes no network requests of its own. See the [privacy policy](PRIVACY.md).
 
 ## Install
 
@@ -54,9 +54,12 @@ Chrome extensions can't change Chrome's own windows, so a few things work differ
   typed into the page are lost.
 - **Links from other apps open in a normal tab.** Arc can catch links you click in Slack or Mail and show them
   in Little Arc. An extension can't tell those apart from tabs you open yourself.
-- **The toast doesn't appear everywhere.** Chrome doesn't let extensions draw on `chrome://` pages, the Chrome
-  Web Store or the Little Window's start page. There the copy still works, and a ✓ flashes on the Chromarc
-  toolbar icon instead.
+- **Copy URL doesn't work on `chrome://` pages.** Chrome hides those addresses from extensions that only have
+  `activeTab`, so a red ! flashes on the Chromarc toolbar icon and the clipboard stays as it was.
+- **The toast is best effort.** Chrome doesn't let extensions draw on the Chrome Web Store or the Little Window's
+  start page, so there a ✓ flashes on the toolbar icon instead. A page can also hide the toast.
+- **Chromarc doesn't run in Incognito windows.** Keeping it out means a Little Window can never open a private
+  page in your regular profile.
 
 ## Permissions
 
@@ -67,7 +70,7 @@ Chrome extensions can't change Chrome's own windows, so a few things work differ
 | `offscreen`      | Do the clipboard write from a hidden extension page, since the background worker has no DOM |
 | `scripting`      | Show the "Copied" toast on the page                                                     |
 | `contextMenus`   | The right-click menu items                                                              |
-| `search`         | Send what you type in a Little Window to your default search engine                    |
+| `search`         | Send what you type in a Little Window to the search engine you've chosen in Chrome     |
 | `storage`        | Remember which windows are Little Windows                                               |
 
 Chromarc can't read your pages or browsing history in the background.

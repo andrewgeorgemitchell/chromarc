@@ -2,8 +2,9 @@
   "manifest_version": 3,
   "name": "Chromarc",
   "version": "0.1.0",
-  "description": "Arc-style extras for Chrome: copy the page URL with ⌘⇧C and open pages in a Little Window.",
+  "description": "Arc-style link handling for Chrome: copy a page's link with one shortcut, and open links in a Little Window.",
   "minimum_chrome_version": "116",
+  "incognito": "not_allowed",
   "background": {
     "service_worker": "background.js"
   },

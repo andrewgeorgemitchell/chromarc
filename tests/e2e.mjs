@@ -84,17 +84,17 @@ try {
     const ok = await call(async (url) => copyTabUrl((await chrome.tabs.query({ url }))[0]), `${origin}/hello?x=1`);
     assert.equal(ok, true);
     assert.equal(await readClipboard(), `${origin}/hello?x=1`);
-    assert.equal(await page.evaluate(() => !!document.getElementById('chromarc-toast')), true);
-    await until(() => page.evaluate(() => !document.getElementById('chromarc-toast')), 'toast to go away');
+    assert.equal(await page.evaluate(() => !!document.querySelector('[data-chromarc-toast]')), true);
+    await until(() => page.evaluate(() => !document.querySelector('[data-chromarc-toast]')), 'toast to go away');
   });
 
-  await step('copy URL on a chrome:// page falls back to the badge', async () => {
-    const settings = await browser.newPage();
-    await settings.goto('chrome://version');
-    const ok = await call(async () => copyTabUrl((await chrome.tabs.query({ url: 'chrome://version/' }))[0]));
-    assert.equal(ok, true);
-    assert.equal(await readClipboard(), 'chrome://version/');
-    await settings.close();
+  await step('copy URL without access to the address leaves the clipboard alone', async () => {
+    // What a chrome:// page looks like with the real (activeTab-only) permissions.
+    const tabId = await call(async (url) => (await chrome.tabs.query({ url }))[0].id, `${origin}/hello?x=1`);
+    const ok = await call((id) => copyTabUrl({ id }), tabId);
+    assert.equal(ok, false);
+    assert.equal(await call((id) => chrome.action.getBadgeText({ tabId: id }), tabId), '!');
+    assert.equal(await readClipboard(), `${origin}/hello?x=1`);
   });
 
   let little;
@@ -122,6 +122,10 @@ try {
     );
     const littlePage = await target.page();
     await littlePage.waitForSelector('#query');
+    await littlePage.type('#query', 'file:///etc/hosts');
+    await littlePage.keyboard.press('Enter');
+    await littlePage.waitForSelector('#error:not([hidden])');
+    await littlePage.click('#query', { count: 3 });
     await littlePage.type('#query', 'chromarc test query');
     await littlePage.keyboard.press('Enter');
     const url = await until(async () => {
@@ -144,6 +148,18 @@ try {
     const main = windows.find((w) => w.type === 'normal' && w.tabs.some((t) => (t.pendingUrl || t.url) === `${origin}/typed`));
     assert.ok(main, 'page should be open in a normal window');
     await until(async () => (await call(() => getLittleWindowIds())).length === 0, 'Little Window id cleanup');
+  });
+
+  await step('a double press of open in main window opens one tab', async () => {
+    const win = await call((url) => openLittleWindow(url), `${origin}/double`);
+    const results = await call(async (id) => {
+      const [tab] = await chrome.tabs.query({ windowId: id });
+      const loaded = { ...tab, url: tab.pendingUrl || tab.url };
+      return Promise.all([littleWindowToMain(loaded), littleWindowToMain(loaded)]);
+    }, win.id);
+    assert.deepEqual(results.sort(), [false, true]);
+    const tabs = await call((url) => chrome.tabs.query({ url }), `${origin}/double`);
+    assert.equal(tabs.length, 1);
   });
 
   await step('open in main window ignores normal windows', async () => {

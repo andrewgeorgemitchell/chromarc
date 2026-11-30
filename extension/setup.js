@@ -35,4 +35,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') render();
 });
 
+const isMac = /mac/i.test(navigator.userAgentData?.platform ?? navigator.platform);
+if (!isMac) {
+  for (const key of document.querySelectorAll('.copy-key')) key.textContent = 'Ctrl+Shift+C';
+}
+
 render();

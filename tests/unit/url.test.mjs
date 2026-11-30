@@ -34,8 +34,21 @@ test('everything else is a search', () => {
   assert.deepEqual(resolveInput('user@example.com'), search('user@example.com'));
 });
 
-test('non-web schemes are searched, never opened', () => {
+test('non-web schemes are never opened', () => {
   assert.deepEqual(resolveInput('javascript:alert(1)'), search('javascript:alert(1)'));
-  assert.deepEqual(resolveInput('file:///etc/passwd'), search('file:///etc/passwd'));
   assert.deepEqual(resolveInput('data:text/html,hi'), search('data:text/html,hi'));
+  assert.deepEqual(resolveInput('file:///etc/passwd'), { kind: 'unsupported', text: 'file:///etc/passwd' });
+  assert.deepEqual(resolveInput('ftp://example.com'), { kind: 'unsupported', text: 'ftp://example.com' });
+  assert.deepEqual(resolveInput('https://'), { kind: 'unsupported', text: 'https://' });
+});
+
+test('pasted addresses with spaces still open', () => {
+  assert.deepEqual(resolveInput('https://example.com/my file.pdf'), url('https://example.com/my%20file.pdf'));
+});
+
+test('typed hosts and ports are kept as typed', () => {
+  assert.deepEqual(resolveInput('94110'), search('94110'));
+  assert.deepEqual(resolveInput('example.com:80'), url('https://example.com:80/'));
+  assert.deepEqual(resolveInput('example.com:8443/x'), url('https://example.com:8443/x'));
+  assert.deepEqual(resolveInput('[::1]:3000'), url('http://[::1]:3000/'));
 });

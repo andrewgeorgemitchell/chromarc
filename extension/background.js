@@ -8,7 +8,6 @@ const OFFSCREEN_PAGE = 'offscreen.html';
 const LITTLE_WINDOWS_KEY = 'littleWindowIds';
 const MENU_OPEN_LINK = 'open-link-in-little-window';
 const MENU_TO_MAIN = 'little-window-to-main';
-const TOAST_HOST_ID = 'chromarc-toast';
 
 // ---------------------------------------------------------------------------
 // Wiring
@@ -43,7 +42,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
 });
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
-  if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshToMainMenu(windowId).catch(console.error);
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshToMainMenu();
 });
 
 async function handleCommand(command, tab) {
@@ -156,7 +155,7 @@ async function copyText(text) {
 
 async function showToast(tabId, message) {
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, func: renderToast, args: [TOAST_HOST_ID, message] });
+    await chrome.scripting.executeScript({ target: { tabId }, func: renderToast, args: [message] });
     return true;
   } catch {
     // chrome:// pages, the Web Store and other extensions' pages can't be scripted.
@@ -164,13 +163,17 @@ async function showToast(tabId, message) {
   }
 }
 
-// Runs inside the page. Uses only CSSOM styles and a closed shadow root so the
-// page's CSS and Content Security Policy can't break or block it.
-function renderToast(hostId, message) {
-  document.getElementById(hostId)?.remove();
+// Runs in the page, in the extension's isolated world. Uses only CSSOM styles
+// and a closed shadow root so the page's CSS and Content Security Policy can't
+// block it. Best effort: a hostile page can still hide it.
+function renderToast(message) {
+  // The previous toast is tracked in this isolated world rather than looked up
+  // by id, so the page's own elements can never be removed.
+  globalThis.chromarcToast?.remove();
 
   const host = document.createElement('div');
-  host.id = hostId;
+  host.dataset.chromarcToast = '';
+  globalThis.chromarcToast = host;
   host.style.setProperty('all', 'initial');
   Object.assign(host.style, {
     position: 'fixed',
@@ -216,10 +219,14 @@ function renderToast(hostId, message) {
       { duration: 160, easing: 'ease-out' },
     );
   }
+  const remove = () => {
+    host.remove();
+    if (globalThis.chromarcToast === host) globalThis.chromarcToast = undefined;
+  };
   setTimeout(() => {
-    if (!animate) return host.remove();
+    if (!animate) return remove();
     const fade = toast.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' });
-    fade.onfinish = () => host.remove();
+    fade.onfinish = remove;
   }, 1400);
 }
 
@@ -268,7 +275,7 @@ async function openLittleWindow(url = LITTLE_PAGE) {
     ...(await littleWindowBounds()),
   });
   await updateLittleWindowIds((ids) => [...ids, win.id]);
-  await refreshToMainMenu(win.id);
+  refreshToMainMenu();
   return win;
 }
 
@@ -294,34 +301,56 @@ async function littleWindowBounds() {
 // Chrome won't move a tab out of a popup window, so this reopens the page in
 // your main window and closes the Little Window. Page state such as scroll
 // position or a half-filled form doesn't come along.
-async function littleWindowToMain(tab) {
-  if (!tab?.url || !(await isLittleWindow(tab.windowId))) return false;
+// (The manifest keeps Chromarc out of Incognito, so every window here belongs
+// to the regular profile.)
+const promoting = new Set();
 
-  const url = tab.url.startsWith(LITTLE_PAGE) ? undefined : tab.url;
-  const target = await findMainWindow(tab.incognito);
-  if (target) {
-    await chrome.tabs.create({ windowId: target.id, url, active: true });
-    await chrome.windows.update(target.id, { focused: true });
-  } else {
-    await chrome.windows.create({ url, type: 'normal', focused: true, incognito: tab.incognito });
+async function littleWindowToMain(tab) {
+  if (!tab?.url || promoting.has(tab.windowId)) return false;
+  // Claimed before the first await so a double press can't open two tabs.
+  promoting.add(tab.windowId);
+  try {
+    if (!(await isLittleWindow(tab.windowId))) return false;
+    const url = tab.url.startsWith(LITTLE_PAGE) ? undefined : tab.url;
+    const target = await findMainWindow();
+    if (target) {
+      await chrome.tabs.create({ windowId: target.id, url, active: true });
+      await chrome.windows.update(target.id, { focused: true });
+    } else {
+      await chrome.windows.create({ url, type: 'normal', focused: true });
+    }
+    await chrome.windows.remove(tab.windowId);
+    return true;
+  } finally {
+    promoting.delete(tab.windowId);
   }
-  await chrome.windows.remove(tab.windowId);
-  return true;
 }
 
-async function findMainWindow(incognito) {
+async function findMainWindow() {
   try {
-    const last = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
-    if (last.incognito === incognito) return last;
+    return await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
   } catch {
     // No normal window has been focused yet.
+    const [first] = await chrome.windows.getAll({ windowTypes: ['normal'] });
+    return first;
   }
-  const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
-  return windows.find((win) => win.incognito === incognito);
 }
 
 // "Open in main window" only shows in the right-click menu of Little Windows.
-async function refreshToMainMenu(windowId) {
-  const visible = await isLittleWindow(windowId);
-  chrome.contextMenus.update(MENU_TO_MAIN, { visible }, () => void chrome.runtime.lastError);
+// Updates run one at a time, and each one checks whichever window is focused
+// when it runs, so a slow update can't leave the item showing in the wrong
+// window.
+let menuQueue = Promise.resolve();
+
+function refreshToMainMenu() {
+  menuQueue = menuQueue
+    .then(async () => {
+      const focused = await chrome.windows.getLastFocused().catch(() => undefined);
+      const visible = focused ? await isLittleWindow(focused.id) : false;
+      await new Promise((resolve) =>
+        chrome.contextMenus.update(MENU_TO_MAIN, { visible }, () => resolve(void chrome.runtime.lastError)),
+      );
+    })
+    .catch(console.error);
+  return menuQueue;
 }

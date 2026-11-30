@@ -13,4 +13,6 @@ execFileSync('zip', ['-r', '-X', out, '.', '-x', 'icons/icon.svg', '-x', '.*'], 
   cwd: `${root}extension`,
   stdio: 'inherit',
 });
+// The MIT license asks for its notice to travel with the code.
+execFileSync('zip', ['-j', out, `${root}LICENSE`], { stdio: 'inherit' });
 console.log(out);
