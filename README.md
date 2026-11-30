@@ -9,7 +9,7 @@ Chromarc is a Chrome extension that brings [Arc](https://arc.net)'s quick ways o
 - **Little Window.** A small window with no tabs or toolbar for a quick search or a link you don't want
   cluttering your tabs. Press ⌥⇧N (Alt+Shift+N) to open one, or right-click a link and choose **Open link in
   Little Window**. If you want to keep the page, press ⌥⇧O (Alt+Shift+O) or right-click and choose **Open in
-  main window**.
+  main window**. The page moves as it is, keeping its scroll position and anything you typed.
 
 Two optional add-ons, off until you turn them on in the toolbar popup:
 
@@ -56,15 +56,16 @@ Little Window shortcuts differ from Arc's. You can change any of them on `chrome
 
 Chrome extensions can't change Chrome's own windows, so a few things work differently:
 
-- **Moving a page to your main window reloads it.** Chromarc opens the same address in your main window and
-  closes the Little Window, rather than moving the tab itself. Scroll position and anything you typed into the
-  page are lost.
 - **Links from other apps are caught by inference.** Chrome doesn't tell extensions where a tab came from. With
-  the add-on on, Chromarc treats a new tab that no other tab opened, appearing while Chrome was in the background
-  (or within a second of it coming to the front), as a link from another app. Chrome shows the tab for a moment
-  before it moves to a Little Window. Tabs restored in the first 10 seconds after Chrome starts are left alone.
-- **⌘-click only catches real links.** Links a site opens with its own JavaScript still open as tabs. A ⌘-click
-  inside a Little Window opens a background tab in your main window.
+  the add-on on, Chromarc treats a tab that starts loading a new address while Chrome is in the background, or
+  within a second of Chrome coming back from another app, as a link from another app, and moves that tab into a
+  Little Window. The tab shows in your main window for a moment first. It isn't reloaded, so one-time sign-in
+  links still work. Left alone: tabs you reopen with ⌘⇧T, tabs restored in the first 10 seconds after Chrome
+  starts, and links that launch Chrome when it isn't running. This was worked out on macOS; on Windows and Linux
+  the focus signals may differ.
+- **⌘-click only catches real links.** Links a site opens with its own JavaScript, and `#` links that a web app
+  handles itself, open as they normally would. On other links Chromarc takes the click before the page's own
+  handlers. A ⌘-click inside a Little Window opens a background tab in your main window.
 - **Copy URL doesn't work on `chrome://` pages.** Chrome hides those addresses from extensions that only have
   `activeTab`, so a red ! flashes on the Chromarc toolbar icon and the clipboard stays as it was.
 - **The toast is best effort.** Chrome doesn't let extensions draw on the Chrome Web Store or the Little Window's
@@ -101,6 +102,7 @@ Chromarc's card in `chrome://extensions`.
 pnpm install     # downloads Chrome for Testing for the end-to-end tests
 pnpm test        # unit tests
 pnpm test:e2e    # loads the extension in headless Chrome and checks each feature
+pnpm test:manual # macOS: opens a link the way Slack does and checks it lands in a Little Window
 pnpm icons       # re-renders the PNG icons from extension/icons/icon.svg
 pnpm zip         # packs extension/ into dist/ for the Chrome Web Store
 ```
