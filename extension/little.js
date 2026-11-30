@@ -24,6 +24,9 @@ form.addEventListener('submit', async (event) => {
   }
 });
 
+// Lets the end-to-end test know the handlers above are attached.
+document.documentElement.dataset.ready = '';
+
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') window.close();
 });

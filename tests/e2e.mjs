@@ -103,7 +103,7 @@ try {
     assert.equal(little.type, 'popup');
     const target = await browser.waitForTarget((t) => t.url() === `chrome-extension://${extensionId}/little.html`);
     const littlePage = await target.page();
-    await littlePage.waitForSelector('#query');
+    await littlePage.waitForSelector('html[data-ready]');
     await littlePage.type('#query', `${origin.replace('http://', '')}/typed`);
     await Promise.all([littlePage.waitForNavigation(), littlePage.keyboard.press('Enter')]);
     assert.equal(littlePage.url(), `${origin}/typed`);
@@ -121,7 +121,7 @@ try {
       (t) => t.url() === `chrome-extension://${extensionId}/little.html` && t.type() === 'page',
     );
     const littlePage = await target.page();
-    await littlePage.waitForSelector('#query');
+    await littlePage.waitForSelector('html[data-ready]');
     await littlePage.type('#query', 'file:///etc/hosts');
     await littlePage.keyboard.press('Enter');
     await littlePage.waitForSelector('#error:not([hidden])');
