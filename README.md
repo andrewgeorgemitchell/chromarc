@@ -97,4 +97,5 @@ Ideas and pull requests are welcome.
 
 ## License
 
-[MIT](LICENSE). Chromarc isn't affiliated with or endorsed by The Browser Company. Arc is their trademark.
+[MIT](LICENSE). Chromarc isn't affiliated with or endorsed by The Browser Company or Google. Arc is a trademark of
+The Browser Company, and Chrome is a trademark of Google.
