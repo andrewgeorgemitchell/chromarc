@@ -68,7 +68,8 @@ Chrome extensions can't change Chrome's own windows, so a few things work differ
   managers report focus differently and may trigger it when you switch Chrome windows.
 - **⌘-click only catches real links.** Links a site opens with its own JavaScript, and `#` links that a web app
   handles itself, open as they normally would. On other links Chromarc takes the click before the page's own
-  handlers. A ⌘-click inside a Little Window opens a background tab in your main window.
+  handlers. A ⌘-click inside a Little Window opens a background tab in your main window. The page you
+  clicked on isn't sent as the referrer, so the odd download link that checks for it may refuse to load.
 - **Copy URL doesn't work on `chrome://` pages.** Chrome hides those addresses from extensions that only have
   `activeTab`, so a red ! flashes on the Chromarc toolbar icon and the clipboard stays as it was.
 - **The toast is best effort.** Chrome doesn't let extensions draw on the Chrome Web Store or the Little Window's

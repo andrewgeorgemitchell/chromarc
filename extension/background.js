@@ -472,11 +472,8 @@ function syncAddons() {
   addonQueue = addonQueue
     .then(async () => {
       const addons = await getAddons();
-      let access = await hasWebAccess();
-      if (access && !addons.cmdClick && !addons.externalLinks) {
-        await chrome.permissions.remove({ origins: WEB_ORIGINS }).catch(() => {});
-        access = await hasWebAccess();
-      }
+      if (!addons.cmdClick && !addons.externalLinks) await removeSiteAccess();
+      const access = await hasWebAccess();
       const active = addons.cmdClick && access;
       await chrome.storage.local.set({ [CMD_CLICK_ACTIVE_KEY]: active });
 
@@ -499,6 +496,15 @@ function syncAddons() {
     })
     .catch((error) => console.error('Chromarc: add-on sync failed', error));
   return addonQueue;
+}
+
+// Gives back every site Chromarc was granted, including single sites you
+// allowed under "On specific sites", which checking for all-site access misses.
+async function removeSiteAccess() {
+  const required = new Set(chrome.runtime.getManifest().host_permissions ?? []);
+  const { origins = [] } = await chrome.permissions.getAll();
+  const optional = origins.filter((origin) => !required.has(origin));
+  if (optional.length > 0) await chrome.permissions.remove({ origins: optional }).catch(console.error);
 }
 
 // So ⌘-click works in tabs you already have open, without reloading them.
@@ -529,13 +535,10 @@ async function openFromRequest(url, sender) {
   // The page has already cancelled the click, so do what ⌘-click normally
   // does: open a background tab next to it.
   if (!(await getAddons()).cmdClick || !(await hasWebAccess())) {
-    await chrome.tabs.create({
-      url,
-      windowId: sender.tab.windowId,
-      index: sender.tab.index + 1,
-      openerTabId: sender.tab.id,
-      active: false,
-    });
+    await chrome.tabs
+      .create({ url, windowId: sender.tab.windowId, index: sender.tab.index + 1, openerTabId: sender.tab.id, active: false })
+      // The page's tab may have moved to another window meanwhile.
+      .catch(() => chrome.tabs.create({ url, active: false }));
     return true;
   }
   if (await isLittleWindow(sender.tab.windowId)) {
@@ -570,10 +573,16 @@ function noteFocus(windowId) {
   return focusQueue;
 }
 
+// Reads the focus record in line with the updates already queued. Settles to
+// null if the read fails, so neither the caller nor the queue is left waiting.
 function snapshotFocus() {
-  let resolve;
-  const snapshot = new Promise((r) => (resolve = r));
-  focusQueue = focusQueue.then(async () => resolve(await chrome.storage.session.get([FOCUS_KEY, SESSION_START_KEY])));
+  const snapshot = focusQueue
+    .then(() => chrome.storage.session.get([FOCUS_KEY, SESSION_START_KEY]))
+    .catch((error) => {
+      console.error(error);
+      return null;
+    });
+  focusQueue = snapshot;
   return snapshot;
 }
 
@@ -595,6 +604,7 @@ async function catchLinkFromOtherApp(tab) {
   if (!(await getAddons()).externalLinks || !(await hasWebAccess())) return false;
 
   const stored = await snapshot;
+  if (!stored) return false;
   const sessionStart = stored[SESSION_START_KEY];
   if (!sessionStart || createdAt - sessionStart < STARTUP_GRACE_MS) return false;
   const focus = stored[FOCUS_KEY];

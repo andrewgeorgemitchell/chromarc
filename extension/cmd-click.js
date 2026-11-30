@@ -51,11 +51,13 @@ if (!globalThis.chromarcCmdClick) {
       event.preventDefault();
       event.stopImmediatePropagation();
       // If the add-on was just turned off, Chromarc opens a normal background
-      // tab instead. Only if Chromarc can't be reached at all does the page
-      // open the link itself (Chrome may block that once the click is stale).
+      // tab instead. Only if Chromarc can't be reached or couldn't open
+      // anything does the page open the link itself (Chrome may block that
+      // once the click is stale).
+      const openHere = () => window.open(url.href, '_blank', 'noopener');
       chrome.runtime
         .sendMessage({ target: 'background', type: 'open-little-window', url: url.href })
-        .catch(() => window.open(url.href, '_blank', 'noopener'));
+        .then((reply) => reply?.opened || openHere(), openHere);
     },
     true,
   );

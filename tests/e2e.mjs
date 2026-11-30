@@ -348,10 +348,27 @@ try {
     assert.equal(await normalTabsWithUrl(`${origin}/keep`), 1);
   });
 
-  await step('add-ons give site access back when both are off', async () => {
-    // The test copy has access built in, so check the request instead.
+  await step('a failed focus read settles and later focus changes still record', async () => {
+    const result = await call(async () => {
+      const get = chrome.storage.session.get;
+      chrome.storage.session.get = () => Promise.reject(new Error('test'));
+      const snapshot = await snapshotFocus();
+      chrome.storage.session.get = get;
+      await noteFocus(4242);
+      const { chromeFocus } = await chrome.storage.session.get('chromeFocus');
+      return { snapshot, windowId: chromeFocus?.windowId };
+    });
+    assert.deepEqual(result, { snapshot: null, windowId: 4242 });
+  });
+
+  await step('turning both add-ons off switches ⌘-click off', async () => {
+    // The test copy has site access built in, and headless Chrome can't grant
+    // optional access, so giving access back is checked by hand only.
     await setAddons({});
     assert.equal(await call(() => chrome.storage.local.get('cmdClickActive').then((s) => s.cmdClickActive)), false);
+    // removeSiteAccess leaves access the manifest requires alone.
+    await call(() => removeSiteAccess());
+    assert.ok(await call(() => chrome.permissions.contains({ origins: ['https://*/*'] })));
   });
 } finally {
   await browser.close();
