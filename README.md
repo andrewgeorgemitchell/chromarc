@@ -11,7 +11,8 @@ Chromarc is a Chrome extension that brings [Arc](https://arc.net)'s quick ways o
   Little Window**. If you want to keep the page, press ⌥⇧O (Alt+Shift+O) or right-click and choose **Open in
   main window**.
 
-It has no tracking or analytics and makes no network requests of its own. See the [privacy policy](PRIVACY.md).
+It has no tracking or analytics and makes no network requests of its own. Searches you type in a Little Window
+go to the search engine you've chosen in Chrome. See the [privacy policy](PRIVACY.md).
 
 ## Install
 
@@ -49,9 +50,9 @@ Little Window shortcuts differ from Arc's. You can change any of them on `chrome
 
 Chrome extensions can't change Chrome's own windows, so a few things work differently:
 
-- **Moving a page to your main window reloads it.** Chrome won't move a tab out of a popup window, so Chromarc
-  opens the same address in your main window and closes the Little Window. Scroll position and anything you
-  typed into the page are lost.
+- **Moving a page to your main window reloads it.** Chromarc opens the same address in your main window and
+  closes the Little Window, rather than moving the tab itself. Scroll position and anything you typed into the
+  page are lost.
 - **Links from other apps open in a normal tab.** Arc can catch links you click in Slack or Mail and show them
   in Little Arc. An extension can't tell those apart from tabs you open yourself.
 - **Copy URL doesn't work on `chrome://` pages.** Chrome hides those addresses from extensions that only have

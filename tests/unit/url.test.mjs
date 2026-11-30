@@ -35,8 +35,8 @@ test('everything else is a search', () => {
 });
 
 test('non-web schemes are never opened', () => {
-  assert.deepEqual(resolveInput('javascript:alert(1)'), search('javascript:alert(1)'));
-  assert.deepEqual(resolveInput('data:text/html,hi'), search('data:text/html,hi'));
+  assert.deepEqual(resolveInput('javascript:alert(1)'), { kind: 'unsupported', text: 'javascript:alert(1)' });
+  assert.deepEqual(resolveInput('data:text/html,hi'), { kind: 'unsupported', text: 'data:text/html,hi' });
   assert.deepEqual(resolveInput('file:///etc/passwd'), { kind: 'unsupported', text: 'file:///etc/passwd' });
   assert.deepEqual(resolveInput('ftp://example.com'), { kind: 'unsupported', text: 'ftp://example.com' });
   assert.deepEqual(resolveInput('https://'), { kind: 'unsupported', text: 'https://' });
@@ -51,4 +51,21 @@ test('typed hosts and ports are kept as typed', () => {
   assert.deepEqual(resolveInput('example.com:80'), url('https://example.com:80/'));
   assert.deepEqual(resolveInput('example.com:8443/x'), url('https://example.com:8443/x'));
   assert.deepEqual(resolveInput('[::1]:3000'), url('http://[::1]:3000/'));
+  assert.deepEqual(resolveInput('127.1'), url('http://127.0.0.1/'));
+  assert.deepEqual(resolveInput('127.0.0.1.'), url('http://127.0.0.1/'));
+});
+
+test('scheme without slashes', () => {
+  assert.deepEqual(resolveInput('https:example.com/reset?token=abc'), url('https://example.com/reset?token=abc'));
+  assert.deepEqual(resolveInput('file:/Users/alice/private.pdf'), { kind: 'unsupported', text: 'file:/Users/alice/private.pdf' });
+  assert.deepEqual(resolveInput('site:example.com'), search('site:example.com'));
+});
+
+test('international and unusual hosts', () => {
+  assert.equal(resolveInput('उदाहरण.भारत').kind, 'url');
+  assert.equal(resolveInput('例え。テスト').kind, 'url');
+  assert.deepEqual(resolveInput('example.com\\path'), url('https://example.com/path'));
+  assert.deepEqual(resolveInput('example.com.'), url('https://example.com./'));
+  assert.deepEqual(resolveInput('localhost.'), url('http://localhost./'));
+  assert.deepEqual(resolveInput('EXAMPLE.COM/Path'), url('https://example.com/Path'));
 });

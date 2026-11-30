@@ -13,7 +13,7 @@ form.addEventListener('submit', async (event) => {
   const target = resolveInput(input.value);
   if (!target) return;
   if (target.kind === 'unsupported') {
-    error.textContent = 'Little Windows only open http and https addresses.';
+    error.textContent = 'Little Windows only open web addresses (http and https).';
     error.hidden = false;
   } else if (target.kind === 'url') {
     location.assign(target.url);

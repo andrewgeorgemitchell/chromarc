@@ -298,8 +298,8 @@ async function littleWindowBounds() {
   }
 }
 
-// Chrome won't move a tab out of a popup window, so this reopens the page in
-// your main window and closes the Little Window. Page state such as scroll
+// Chrome's docs say tabs can only move between normal windows, so this
+// reopens the page in your main window and closes the Little Window. Page state such as scroll
 // position or a half-filled form doesn't come along.
 // (The manifest keeps Chromarc out of Incognito, so every window here belongs
 // to the regular profile.)
@@ -337,6 +337,8 @@ async function findMainWindow() {
 }
 
 // "Open in main window" only shows in the right-click menu of Little Windows.
+// Best effort: a right-click straight after switching windows can still see
+// the old state, which is why littleWindowToMain checks the window again.
 // Updates run one at a time, and each one checks whichever window is focused
 // when it runs, so a slow update can't leave the item showing in the wrong
 // window.
