@@ -38,6 +38,45 @@ document.addEventListener('visibilitychange', () => {
 const isMac = /mac/i.test(navigator.userAgentData?.platform ?? navigator.platform);
 if (!isMac) {
   for (const key of document.querySelectorAll('.copy-key')) key.textContent = 'Ctrl+Shift+C';
+  for (const key of document.querySelectorAll('.click-key')) key.textContent = 'Ctrl';
 }
 
+// Add-ons. Each one is its own storage.sync key, saved before Chrome's
+// permission prompt opens because the prompt can close this popup. The
+// background worker turns an add-on on once the setting and the permission
+// are both there, and gives the permission back when both are off.
+const WEB_ORIGINS = ['http://*/*', 'https://*/*'];
+const ADDONS = ['cmdClick', 'externalLinks'];
+const key = (name) => `addon:${name}`;
+
+async function renderAddons() {
+  const stored = await chrome.storage.sync.get(ADDONS.map(key));
+  for (const name of ADDONS) document.getElementById(`addon-${name}`).checked = Boolean(stored[key(name)]);
+  const anyOn = ADDONS.some((name) => stored[key(name)]);
+  const granted = await chrome.permissions.contains({ origins: WEB_ORIGINS });
+  document.getElementById('needs-access').hidden = !anyOn || granted;
+}
+
+for (const name of ADDONS) {
+  document.getElementById(`addon-${name}`).addEventListener('change', async (event) => {
+    const saved = chrome.storage.sync.set({ [key(name)]: event.target.checked });
+    // Requested straight from the click, as Chrome requires for permission prompts.
+    const granted = event.target.checked ? chrome.permissions.request({ origins: WEB_ORIGINS }).catch(() => false) : null;
+    await Promise.all([saved, granted]);
+    renderAddons();
+  });
+}
+
+document.getElementById('grant').addEventListener('click', async () => {
+  await chrome.permissions.request({ origins: WEB_ORIGINS }).catch(() => false);
+  renderAddons();
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && ADDONS.some((name) => changes[key(name)])) renderAddons();
+});
+chrome.permissions.onAdded.addListener(renderAddons);
+chrome.permissions.onRemoved.addListener(renderAddons);
+
 render();
+renderAddons();

@@ -8,18 +8,44 @@ const OFFSCREEN_PAGE = 'offscreen.html';
 const LITTLE_WINDOWS_KEY = 'littleWindowIds';
 const MENU_OPEN_LINK = 'open-link-in-little-window';
 const MENU_TO_MAIN = 'little-window-to-main';
+// One storage.sync key per add-on, so two settings pages can't overwrite each
+// other's choice.
+const ADDON_KEYS = { cmdClick: 'addon:cmdClick', externalLinks: 'addon:externalLinks' };
+// Whether ⌘-click is actually on (setting and site access). Open pages follow
+// this one value, so revoking access turns them off too.
+const CMD_CLICK_ACTIVE_KEY = 'cmdClickActive';
+const WEB_ORIGINS = ['http://*/*', 'https://*/*'];
+const CMD_CLICK_SCRIPT_ID = 'cmd-click';
+const FOCUS_KEY = 'chromeFocus';
+const SESSION_START_KEY = 'sessionStartedAt';
+// Tabs Chrome restores in the first seconds after it starts aren't links from
+// other apps.
+const STARTUP_GRACE_MS = 10_000;
+// A tab that appears this soon after Chrome comes back from another app was
+// opened by that app. (Measured on macOS: about 40 ms.)
+const REFOCUS_WINDOW_MS = 1_000;
 
 // ---------------------------------------------------------------------------
 // Wiring
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   createMenus();
+  syncAddons();
   if (reason === chrome.runtime.OnInstalledReason.INSTALL && (await missingShortcuts()).length > 0) {
     await chrome.tabs.create({ url: chrome.runtime.getURL('setup.html') });
   }
 });
 
-chrome.runtime.onStartup.addListener(createMenus);
+chrome.runtime.onStartup.addListener(() => {
+  createMenus();
+  syncAddons();
+});
+
+// Session storage is empty each time Chrome starts, so the first run of this
+// worker in a session records when that session began.
+chrome.storage.session.get(SESSION_START_KEY).then((stored) => {
+  if (!stored[SESSION_START_KEY]) chrome.storage.session.set({ [SESSION_START_KEY]: Date.now() });
+});
 
 chrome.commands.onCommand.addListener((command, tab) => {
   handleCommand(command, tab).catch((error) => console.error(`Chromarc: ${command} failed`, error));
@@ -32,16 +58,34 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== 'background') return;
   if (message.type === 'open-little-window') {
-    openLittleWindow().catch((error) => console.error('Chromarc: open Little Window failed', error));
-    sendResponse({ ok: true });
+    // From Chromarc's settings page (no url) or the ⌘-click add-on (a link's
+    // url). Answers { opened } so the page can fall back to a normal tab.
+    openFromRequest(message.url, sender)
+      .then((opened) => sendResponse({ opened }))
+      .catch((error) => {
+        console.error('Chromarc: open Little Window failed', error);
+        sendResponse({ opened: false });
+      });
+    return true;
   }
 });
+
+chrome.tabs.onCreated.addListener((tab) => {
+  catchLinkFromOtherApp(tab).catch((error) => console.error('Chromarc: external link check failed', error));
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && Object.values(ADDON_KEYS).some((key) => changes[key])) syncAddons();
+});
+chrome.permissions.onAdded.addListener(() => syncAddons());
+chrome.permissions.onRemoved.addListener(() => syncAddons());
 
 chrome.windows.onRemoved.addListener((windowId) => {
   updateLittleWindowIds((ids) => ids.filter((id) => id !== windowId)).catch(console.error);
 });
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
+  noteFocus(windowId);
   if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshToMainMenu();
 });
 
@@ -267,9 +311,11 @@ async function isLittleWindow(windowId) {
   return (await getLittleWindowIds()).includes(windowId);
 }
 
-async function openLittleWindow(url = LITTLE_PAGE) {
+// Opens `url` (or the start page) in a new Little Window, or moves an existing
+// tab into one when given `{ tabId }`.
+async function openLittleWindow(url = LITTLE_PAGE, { tabId } = {}) {
   const win = await chrome.windows.create({
-    url,
+    ...(tabId === undefined ? { url } : { tabId }),
     type: 'popup',
     focused: true,
     ...(await littleWindowBounds()),
@@ -298,9 +344,9 @@ async function littleWindowBounds() {
   }
 }
 
-// Chrome's docs say tabs can only move between normal windows, so this
-// reopens the page in your main window and closes the Little Window. Page state such as scroll
-// position or a half-filled form doesn't come along.
+// Moves the page itself to your main window, so it keeps its scroll position,
+// form input and history. If Chrome refuses the move, the address is reopened
+// there instead.
 // (The manifest keeps Chromarc out of Incognito, so every window here belongs
 // to the regular profile.)
 const promoting = new Set();
@@ -311,18 +357,58 @@ async function littleWindowToMain(tab) {
   promoting.add(tab.windowId);
   try {
     if (!(await isLittleWindow(tab.windowId))) return false;
-    const url = tab.url.startsWith(LITTLE_PAGE) ? undefined : tab.url;
-    const target = await findMainWindow();
-    if (target) {
-      await chrome.tabs.create({ windowId: target.id, url, active: true });
-      await chrome.windows.update(target.id, { focused: true });
-    } else {
-      await chrome.windows.create({ url, type: 'normal', focused: true });
+    if (tab.url.startsWith(LITTLE_PAGE)) {
+      // Nothing loaded yet: open a new tab instead of moving the start page.
+      await openInMainWindow(undefined, { active: true });
+      await chrome.tabs.remove(tab.id).catch(() => {});
+    } else if (!(await moveToMainWindow(tab))) {
+      // Only when the move itself failed, so a loaded page is never requested twice.
+      await openInMainWindow(tab.url, { active: true });
+      await chrome.tabs.remove(tab.id).catch(() => {});
     }
-    await chrome.windows.remove(tab.windowId);
+    // A moved tab leaves its Little Window empty, and Chrome closes it.
     return true;
   } finally {
     promoting.delete(tab.windowId);
+  }
+}
+
+// Returns false only if the tab couldn't be moved. Once it has moved, a failure
+// to focus it doesn't count: reopening then would load the page twice.
+async function moveToMainWindow(tab) {
+  let target;
+  try {
+    target = await findMainWindow();
+    if (target) {
+      await chrome.tabs.move(tab.id, { windowId: target.id, index: -1 });
+    } else {
+      await chrome.windows.create({ tabId: tab.id, type: 'normal', focused: true });
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+  await chrome.windows.update(target.id, { focused: true }).catch(() => {});
+  return true;
+}
+
+// Opens a tab in your main window. The tab is marked as Chromarc's own so the
+// links-from-other-apps add-on doesn't send it straight back to a Little Window.
+const ownTabUrls = new Set();
+
+async function openInMainWindow(url, { active }) {
+  if (url) ownTabUrls.add(new URL(url).href);
+  try {
+    const target = await findMainWindow();
+    if (target) {
+      await chrome.tabs.create({ windowId: target.id, url, active });
+      if (active) await chrome.windows.update(target.id, { focused: true });
+    } else {
+      await chrome.windows.create({ url, type: 'normal', focused: true });
+    }
+  } finally {
+    if (url) setTimeout(() => ownTabUrls.delete(new URL(url).href), REFOCUS_WINDOW_MS);
   }
 }
 
@@ -355,4 +441,187 @@ function refreshToMainMenu() {
     })
     .catch(console.error);
   return menuQueue;
+}
+
+// ---------------------------------------------------------------------------
+// Add-ons (off by default; each needs access to websites, which you grant when
+// you turn one on in the toolbar popup)
+//
+// cmdClick:      ⌘-click (Ctrl-click) on a link opens it in a Little Window.
+// externalLinks: links you click in other apps open in a Little Window.
+
+async function getAddons() {
+  const stored = await chrome.storage.sync.get(Object.values(ADDON_KEYS));
+  return {
+    cmdClick: Boolean(stored[ADDON_KEYS.cmdClick]),
+    externalLinks: Boolean(stored[ADDON_KEYS.externalLinks]),
+  };
+}
+
+function hasWebAccess() {
+  return chrome.permissions.contains({ origins: WEB_ORIGINS });
+}
+
+// Brings everything in line with the settings and the permission: registers
+// or removes the ⌘-click script, publishes whether it's active, and gives
+// site access back once both add-ons are off (including when they were turned
+// off on another computer). Runs one at a time.
+let addonQueue = Promise.resolve();
+
+function syncAddons() {
+  addonQueue = addonQueue
+    .then(async () => {
+      const addons = await getAddons();
+      if (!addons.cmdClick && !addons.externalLinks) await removeSiteAccess();
+      const access = await hasWebAccess();
+      const active = addons.cmdClick && access;
+      await chrome.storage.local.set({ [CMD_CLICK_ACTIVE_KEY]: active });
+
+      const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [CMD_CLICK_SCRIPT_ID] });
+      if (active && registered.length === 0) {
+        await chrome.scripting.registerContentScripts([
+          {
+            id: CMD_CLICK_SCRIPT_ID,
+            js: ['cmd-click.js'],
+            matches: WEB_ORIGINS,
+            allFrames: true,
+            runAt: 'document_start',
+          },
+        ]);
+        await injectIntoOpenTabs();
+      } else if (!active && registered.length > 0) {
+        // Scripts already in open pages switch off through cmdClickActive.
+        await chrome.scripting.unregisterContentScripts({ ids: [CMD_CLICK_SCRIPT_ID] });
+      }
+    })
+    .catch((error) => console.error('Chromarc: add-on sync failed', error));
+  return addonQueue;
+}
+
+// Gives back every site Chromarc was granted, including single sites you
+// allowed under "On specific sites", which checking for all-site access misses.
+async function removeSiteAccess() {
+  const required = new Set(chrome.runtime.getManifest().host_permissions ?? []);
+  const { origins = [] } = await chrome.permissions.getAll();
+  const optional = origins.filter((origin) => !required.has(origin));
+  if (optional.length > 0) await chrome.permissions.remove({ origins: optional }).catch(console.error);
+}
+
+// So ⌘-click works in tabs you already have open, without reloading them.
+async function injectIntoOpenTabs() {
+  const tabs = await chrome.tabs.query({ url: WEB_ORIGINS });
+  await Promise.all(
+    tabs.map((tab) =>
+      chrome.scripting
+        .executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['cmd-click.js'] })
+        .catch(() => {}),
+    ),
+  );
+}
+
+// The toolbar popup's button (no url, from an extension page) or a ⌘-clicked
+// link (a url, from a web page). A ⌘-click inside a Little Window opens a
+// background tab in your main window instead, as ⌘-click normally does.
+async function openFromRequest(url, sender) {
+  if (url === undefined) {
+    // Only Chromarc's own pages (the popup, the setup tab, the options page)
+    // open a blank Little Window.
+    if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return false;
+    await openLittleWindow();
+    return true;
+  }
+  if (!sender.tab || !isWebUrl(url)) return false;
+  // Checked live, not from cmdClickActive, in case access was just turned off.
+  // The page has already cancelled the click, so do what ⌘-click normally
+  // does: open a background tab next to it.
+  if (!(await getAddons()).cmdClick || !(await hasWebAccess())) {
+    await chrome.tabs
+      .create({ url, windowId: sender.tab.windowId, index: sender.tab.index + 1, openerTabId: sender.tab.id, active: false })
+      // The page's tab may have moved to another window meanwhile.
+      .catch(() => chrome.tabs.create({ url, active: false }));
+    return true;
+  }
+  if (await isLittleWindow(sender.tab.windowId)) {
+    await openInMainWindow(url, { active: false });
+  } else {
+    await openLittleWindow(url);
+  }
+  return true;
+}
+
+// Records focus changes, and separately when Chrome last came back from
+// another app (`cameBackAt`). On macOS, switching between Chrome windows goes
+// straight from one window to the next, while switching apps goes through
+// WINDOW_ID_NONE. `cameBackAt` survives later switches between Chrome windows,
+// because a link from another app can focus one window and then, a moment
+// after its tab appears, another. With no earlier record (just after Chromarc
+// is installed or reloaded), the first focus counts as coming back.
+let focusQueue = Promise.resolve();
+
+function noteFocus(windowId) {
+  const at = Date.now();
+  focusQueue = focusQueue
+    .then(async () => {
+      const NONE = chrome.windows.WINDOW_ID_NONE;
+      const { [FOCUS_KEY]: previous } = await chrome.storage.session.get(FOCUS_KEY);
+      const cameBack = windowId !== NONE && (!previous || previous.windowId === NONE);
+      await chrome.storage.session.set({
+        [FOCUS_KEY]: { windowId, at, cameBackAt: cameBack ? at : previous?.cameBackAt },
+      });
+    })
+    .catch(console.error);
+  return focusQueue;
+}
+
+// Reads the focus record in line with the updates already queued. Settles to
+// null if the read fails, so neither the caller nor the queue is left waiting.
+function snapshotFocus() {
+  const snapshot = focusQueue
+    .then(() => chrome.storage.session.get([FOCUS_KEY, SESSION_START_KEY]))
+    .catch((error) => {
+      console.error(error);
+      return null;
+    });
+  focusQueue = snapshot;
+  return snapshot;
+}
+
+// Chrome doesn't say where a new tab came from. A link clicked in another app
+// shows up as a tab starting a fresh navigation (no address yet; a reopened
+// tab already has one) while Chrome is in the background or within a moment
+// of it coming back from another app. That tab is moved, not reloaded, into a
+// Little Window, so a one-time link isn't used twice. Tabs Chrome restores at
+// startup and tabs Chromarc opens itself are left alone.
+async function catchLinkFromOtherApp(tab) {
+  const createdAt = Date.now();
+  // Taken in line with the focus updates already queued, before any await, so
+  // later focus changes (an Alt-Tab, a window switch) can't change the answer.
+  const snapshot = snapshotFocus();
+  const url = tab.pendingUrl;
+  // Links from other apps open as the active tab; background tabs that other
+  // extensions create are left alone.
+  if (!tab.active || tab.url || !isWebUrl(url) || ownTabUrls.has(url)) return false;
+  if (!(await getAddons()).externalLinks || !(await hasWebAccess())) return false;
+
+  const stored = await snapshot;
+  if (!stored) return false;
+  const sessionStart = stored[SESSION_START_KEY];
+  if (!sessionStart || createdAt - sessionStart < STARTUP_GRACE_MS) return false;
+  const focus = stored[FOCUS_KEY];
+  const inBackground = focus?.windowId === chrome.windows.WINDOW_ID_NONE;
+  // Any Chrome window counts: macOS may bring a Little Window to the front
+  // while Chrome puts the new tab in your main window.
+  const cameBackAt = focus?.cameBackAt;
+  const justCameBack = cameBackAt !== undefined && cameBackAt <= createdAt && createdAt - cameBackAt <= REFOCUS_WINDOW_MS;
+  if (!inBackground && !justCameBack) return false;
+
+  const win = await chrome.windows.get(tab.windowId).catch(() => undefined);
+  if (win?.type !== 'normal') return false;
+
+  try {
+    await openLittleWindow(undefined, { tabId: tab.id });
+    return true;
+  } catch {
+    return false; // Leave the tab where it is.
+  }
 }
