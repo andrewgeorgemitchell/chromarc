@@ -11,6 +11,12 @@ Chromarc is a Chrome extension that brings [Arc](https://arc.net)'s quick ways o
   Little Window**. If you want to keep the page, press ⌥⇧O (Alt+Shift+O) or right-click and choose **Open in
   main window**.
 
+Two optional add-ons, off until you turn them on in the toolbar popup:
+
+- **⌘-click opens links in a Little Window** (Ctrl-click on Windows and Linux). ⌘⇧-click and middle-click still
+  open a normal tab.
+- **Links from other apps open in a Little Window**, like a PR link you click in Slack.
+
 It has no tracking or analytics and makes no network requests of its own. Searches you type in a Little Window
 go to the search engine you've chosen in Chrome. See the [privacy policy](PRIVACY.md).
 
@@ -53,8 +59,12 @@ Chrome extensions can't change Chrome's own windows, so a few things work differ
 - **Moving a page to your main window reloads it.** Chromarc opens the same address in your main window and
   closes the Little Window, rather than moving the tab itself. Scroll position and anything you typed into the
   page are lost.
-- **Links from other apps open in a normal tab.** Arc can catch links you click in Slack or Mail and show them
-  in Little Arc. An extension can't tell those apart from tabs you open yourself.
+- **Links from other apps are caught by inference.** Chrome doesn't tell extensions where a tab came from. With
+  the add-on on, Chromarc treats a new tab that no other tab opened, appearing while Chrome was in the background
+  (or within a second of it coming to the front), as a link from another app. Chrome shows the tab for a moment
+  before it moves to a Little Window. Tabs restored in the first 10 seconds after Chrome starts are left alone.
+- **⌘-click only catches real links.** Links a site opens with its own JavaScript still open as tabs. A ⌘-click
+  inside a Little Window opens a background tab in your main window.
 - **Copy URL doesn't work on `chrome://` pages.** Chrome hides those addresses from extensions that only have
   `activeTab`, so a red ! flashes on the Chromarc toolbar icon and the clipboard stays as it was.
 - **The toast is best effort.** Chrome doesn't let extensions draw on the Chrome Web Store or the Little Window's
@@ -74,7 +84,13 @@ Chrome extensions can't change Chrome's own windows, so a few things work differ
 | `search`         | Send what you type in a Little Window to the search engine you've chosen in Chrome     |
 | `storage`        | Remember which windows are Little Windows                                               |
 
-Chromarc can't read your pages or browsing history in the background.
+With both add-ons off, Chromarc can't read your pages or browsing history in the background.
+
+**Add-ons.** Turning either add-on on asks Chrome for access to `http` and `https` sites (an optional permission,
+so Chrome shows "Read and change all your data on all websites"). The ⌘-click add-on runs a small script on web
+pages that only looks at modified clicks on links. The other-apps add-on reads the address of each new tab to
+decide whether it came from another app. Neither sends anything anywhere. Turning both off gives the access back.
+You can also open the settings from the Chromarc entry in `chrome://extensions` (Details → Extension options).
 
 ## Development
 

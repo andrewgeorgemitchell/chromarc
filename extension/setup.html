@@ -19,6 +19,29 @@
       <b>Change shortcuts</b>, then the pencil next to <i>Copy the current page's URL</i>, and press
       <kbd class="copy-key">⌘⇧C</kbd>. You can set any other missing shortcut there too.
     </p>
+    <h2>Add-ons</h2>
+    <label class="addon">
+      <input type="checkbox" id="addon-cmdClick" />
+      <span>
+        <b><span class="click-key">⌘</span>-click opens links in a Little Window</b>
+        <small><span class="click-key">⌘</span>⇧-click and middle-click still open a tab.</small>
+      </span>
+    </label>
+    <label class="addon">
+      <input type="checkbox" id="addon-externalLinks" />
+      <span>
+        <b>Links from other apps open in a Little Window</b>
+        <small>Links you click in Slack, Mail and other apps. Chrome flashes the tab briefly first.</small>
+      </span>
+    </label>
+    <p id="needs-access" class="note" hidden>
+      Add-ons need access to websites, which Chrome hasn't granted yet.
+      <button id="grant" type="button" class="link">Allow access</button>
+    </p>
+    <p class="note">
+      Turning an add-on on asks Chrome for access to websites. Chromarc only uses it to see link clicks and new
+      tabs' addresses, and nothing leaves your computer. Turning both off gives the access back.
+    </p>
     <div class="actions">
       <button id="little" type="button">Open Little Window</button>
       <button id="edit" type="button" class="secondary">Change shortcuts</button>

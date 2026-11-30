@@ -43,7 +43,7 @@ async function step(name, fn) {
     console.log(`✔ ${name}`);
   } catch (error) {
     failed = true;
-    console.log(`✘ ${name}\n  ${error.stack?.split('\n').slice(0, 3).join('\n  ')}`);
+    console.log(`✘ ${name}\n  ${error.stack?.split('\n').slice(0, 8).join('\n  ')}`);
   }
 }
 
@@ -175,11 +175,115 @@ try {
     assert.equal(win.type, 'popup');
     const [tab] = await call((id) => chrome.tabs.query({ windowId: id }), win.id);
     assert.equal(tab.pendingUrl || tab.url, `${origin}/linked`);
+    await call((id) => chrome.windows.remove(id), win.id);
     const ignored = await call(
       (info) => handleMenuClick(info),
       { menuItemId: 'open-link-in-little-window', linkUrl: 'javascript:alert(1)' },
     );
     assert.equal(ignored, undefined);
+  });
+  // ---- Add-ons -------------------------------------------------------------
+  const popupsWithUrl = (url) =>
+    call(async (u) => {
+      const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['popup'] });
+      return windows.filter((w) => w.tabs.some((t) => (t.pendingUrl || t.url) === u)).map((w) => w.id);
+    }, url);
+  const popupWithUrl = async (url) => (await popupsWithUrl(url))[0] ?? null;
+  const normalTabsWithUrl = (url) =>
+    call(async (u) => {
+      const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+      return windows.flatMap((w) => w.tabs).filter((t) => (t.pendingUrl || t.url) === u).length;
+    }, url);
+  const setAddons = (addons) => call(async (a) => {
+    await chrome.storage.sync.set({ addons: a });
+    await syncAddons();
+  }, addons);
+  const cmdClickLink = async (p) => {
+    await p.bringToFront();
+    await p.keyboard.down('Meta');
+    await p.click('a');
+    await p.keyboard.up('Meta');
+  };
+
+  await step('add-on: ⌘-click opens links in a Little Window, including tabs already open', async () => {
+    assert.deepEqual(await popupsWithUrl(`${origin}/linked`), [], 'no Little Windows left from earlier steps');
+    await setAddons({ cmdClick: true });
+    const registered = await call(() => chrome.scripting.getRegisteredContentScripts());
+    assert.deepEqual(registered.map((r) => r.id), ['cmd-click']);
+
+    const fresh = await browser.newPage();
+    await fresh.goto(`${origin}/fresh`);
+    await cmdClickLink(fresh);
+    const id = await until(() => popupWithUrl(`${origin}/linked`), 'Little Window from ⌘-click');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await popupsWithUrl(`${origin}/linked`)).length, 1, 'exactly one Little Window');
+    await call((w) => chrome.windows.remove(w), id);
+    assert.equal(await normalTabsWithUrl(`${origin}/linked`), 0);
+
+    // `page` was open before the add-on was turned on.
+    await cmdClickLink(page);
+    const id2 = await until(() => popupWithUrl(`${origin}/linked`), 'Little Window from an already-open tab');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await popupsWithUrl(`${origin}/linked`)).length, 1, 'exactly one Little Window');
+    await call((w) => chrome.windows.remove(w), id2);
+    await fresh.close();
+  });
+
+  await step('add-on: ⌘-click does nothing special once turned off', async () => {
+    await setAddons({ cmdClick: false });
+    assert.deepEqual(await call(() => chrome.scripting.getRegisteredContentScripts()), []);
+    // Give the page's script a moment to hear about the change.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await cmdClickLink(page);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(await popupWithUrl(`${origin}/linked`), null);
+    // Clean up whatever tab Chrome opened for the plain ⌘-click.
+    await call(async (u) => {
+      for (const t of await chrome.tabs.query({ url: u })) await chrome.tabs.remove(t.id);
+    }, `${origin}/linked`);
+  });
+
+  const fakeExternalOpen = (url, focus) =>
+    call(async (u, f) => {
+      await chrome.storage.session.set({ sessionStartedAt: 1, chromeFocus: { focused: f.focused, at: Date.now() - f.ago } });
+      await chrome.tabs.create({ url: u, active: true });
+    }, url, focus);
+
+  await step('add-on: a link from another app opens in a Little Window', async () => {
+    await setAddons({ externalLinks: true });
+    await fakeExternalOpen(`${origin}/from-slack`, { focused: false, ago: 2000 });
+    const id = await until(() => popupWithUrl(`${origin}/from-slack`), 'Little Window for external link');
+    await until(async () => (await normalTabsWithUrl(`${origin}/from-slack`)) === 0, 'original tab to close');
+    await call((w) => chrome.windows.remove(w), id);
+  });
+
+  await step('add-on: a tab you open while using Chrome stays a tab', async () => {
+    await fakeExternalOpen(`${origin}/typed-tab`, { focused: true, ago: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(await popupWithUrl(`${origin}/typed-tab`), null);
+    assert.equal(await normalTabsWithUrl(`${origin}/typed-tab`), 1);
+  });
+
+  await step('add-on: tabs restored at startup are left alone', async () => {
+    await call(async (u) => {
+      await chrome.storage.session.set({ sessionStartedAt: Date.now(), chromeFocus: { focused: false, at: Date.now() } });
+      await chrome.tabs.create({ url: u });
+    }, `${origin}/restored`);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(await popupWithUrl(`${origin}/restored`), null);
+  });
+
+  await step("add-on: open in main window isn't sent back to a Little Window", async () => {
+    const win = await call((u) => openLittleWindow(u), `${origin}/keep`);
+    await call(async (id) => {
+      await chrome.storage.session.set({ sessionStartedAt: 1, chromeFocus: { focused: false, at: Date.now() } });
+      const [tab] = await chrome.tabs.query({ windowId: id });
+      return littleWindowToMain({ ...tab, url: tab.pendingUrl || tab.url });
+    }, win.id);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(await popupWithUrl(`${origin}/keep`), null);
+    assert.equal(await normalTabsWithUrl(`${origin}/keep`), 1);
+    await setAddons({});
   });
 } finally {
   await browser.close();

@@ -20,6 +20,8 @@
 }
 
 body {
+  /* Chrome's default style for extension pages sets 75%. */
+  font-size: 13px;
   width: 320px;
   margin: 0 auto;
   padding: 16px;
@@ -66,6 +68,48 @@ kbd {
 
 #missing {
   color: var(--muted);
+}
+
+h2 {
+  margin: 16px 0 4px;
+  font-size: 13px;
+}
+
+.addon {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.addon input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.addon b {
+  display: block;
+  font-weight: 600;
+}
+
+.addon small,
+.note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.note {
+  margin: 4px 0 12px;
+}
+
+button.link {
+  flex: none;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
 }
 
 .actions {
