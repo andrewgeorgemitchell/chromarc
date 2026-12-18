@@ -12,11 +12,14 @@ Chromarc is a Chrome extension that brings [Arc](https://arc.net)'s quick ways o
   main window**. The page moves as it is, keeping its scroll position and anything you typed. (If Chrome refuses the move,
   Chromarc opens the address in your main window instead, and that state is lost.)
 
-Two optional add-ons, off until you turn them on in the toolbar popup:
+Three optional add-ons, off until you turn them on in the toolbar popup:
 
 - **⌘-click opens links in a Little Window** (Ctrl-click on Windows and Linux). ⌘⇧-click and middle-click still
   open a normal tab.
 - **Links from other apps open in a Little Window**, like a PR link you click in Slack.
+- **Links from Ren open in a Little Window.** [Ren](https://github.com/andrewgeorgemitchell/ren)'s desktop app sends
+  links straight to the Chrome profile you choose, before Chrome opens a tab, so nothing shows in your main window
+  first. Ren decides which links come here. See [Links from Ren](docs/ren-bridge.md).
 
 It has no tracking or analytics and makes no network requests of its own. Searches you type in a Little Window
 go to the search engine you've chosen in Chrome. See the [privacy policy](PRIVACY.md).
@@ -28,6 +31,10 @@ Chromarc isn't on the Chrome Web Store yet. To install it from source:
 1. Download this repository (or `git clone` it).
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
 3. Click **Load unpacked** and choose the `extension` folder.
+
+**Upgrading from 0.2 or earlier:** version 0.3 gives Chromarc a fixed id (for [Links from Ren](docs/ren-bridge.md)),
+so Chrome treats it as a new extension. Remove the old Chromarc from `chrome://extensions`, load the folder again,
+and set your shortcuts and add-ons again.
 
 ### Set ⌘⇧C yourself
 
@@ -88,6 +95,7 @@ Chrome extensions can't change Chrome's own windows, so a few things work differ
 | `contextMenus`   | The right-click menu items                                                              |
 | `search`         | Send what you type in a Little Window to the search engine you've chosen in Chrome     |
 | `storage`        | Remember which windows are Little Windows                                               |
+| `alarms`         | Reconnect to Ren once a minute while the Ren add-on is on and Ren isn't answering        |
 
 With both add-ons off, Chromarc can't read your pages or browsing history in the background.
 
@@ -95,6 +103,8 @@ With both add-ons off, Chromarc can't read your pages or browsing history in the
 so Chrome shows "Read and change all your data on all websites"). The ⌘-click add-on runs a small script on web
 pages that only looks at modified clicks on links. The other-apps add-on reads the address of each new tab to
 decide whether it came from another app. Neither sends anything anywhere. Turning both off gives the access back.
+The Ren add-on doesn't need access to websites. It asks instead to "communicate with cooperating native
+applications" (`nativeMessaging`), so it can talk to Ren on your computer, and gives that back when you turn it off.
 You can also open the settings from the Chromarc entry in `chrome://extensions` (Details → Extension options).
 
 ## Development
@@ -105,7 +115,7 @@ Chromarc's card in `chrome://extensions`.
 ```sh
 pnpm install     # downloads Chrome for Testing for the end-to-end tests
 pnpm test        # unit tests
-pnpm test:e2e    # loads the extension in headless Chrome and checks each feature
+pnpm test:e2e    # loads the extension in headless Chrome and checks each feature, then the Ren add-on
 pnpm test:manual # macOS: opens a link the way Slack does and checks it lands in a Little Window
 pnpm icons       # re-renders the PNG icons from extension/icons/icon.svg
 pnpm zip         # packs extension/ into dist/ for the Chrome Web Store

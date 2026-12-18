@@ -1,21 +1,26 @@
 {
   "manifest_version": 3,
   "name": "Chromarc",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Arc-style link handling for Chrome: copy a page's link with one shortcut, and open links in a Little Window.",
   "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsSTTRTTe7j+bIw36WyVaf8p1PMpRHxdf2bXGC9jCfkYWeazGvU+UDjt4oSRQr2up1jik96a2ticPAlUyDko2fo1BxGNUDUAvoL2MjLgq4vMC7w6cFE/rIgXVNdGL615mT5PjOMWnLY1ke9ZoPR60cfBShXTNr7jWfXzUzL5oE8rGcQk6nj9+xj7oaZEBmbfk5zPy0tAtA3Jjp7XkSVs/93zm/hpt0FEWqDFgqwEXcvOZWwUKMuR1fJBmRS79bQVVBVkAVXlyhcN/rtVFQ/4LpT85N7H3JhUcL1CzL05eD7PdAOpp5YvkMR48jcMGDygMCzq+JbAr7fEpKpHLv/rmhQIDAQAB",
   "incognito": "not_allowed",
   "background": {
     "service_worker": "background.js"
   },
   "permissions": [
     "activeTab",
+    "alarms",
     "clipboardWrite",
     "contextMenus",
     "offscreen",
     "scripting",
     "search",
     "storage"
+  ],
+  "optional_permissions": [
+    "nativeMessaging"
   ],
   "optional_host_permissions": [
     "http://*/*",

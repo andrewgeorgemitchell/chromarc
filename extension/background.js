@@ -3,6 +3,8 @@
 // Chromarc service worker. Classic (non-module) script on purpose: top-level
 // functions are globals, which lets the end-to-end tests call them directly.
 
+importScripts('ren-bridge.js');
+
 const LITTLE_PAGE = chrome.runtime.getURL('little.html');
 const OFFSCREEN_PAGE = 'offscreen.html';
 const LITTLE_WINDOWS_KEY = 'littleWindowIds';
@@ -10,7 +12,7 @@ const MENU_OPEN_LINK = 'open-link-in-little-window';
 const MENU_TO_MAIN = 'little-window-to-main';
 // One storage.sync key per add-on, so two settings pages can't overwrite each
 // other's choice.
-const ADDON_KEYS = { cmdClick: 'addon:cmdClick', externalLinks: 'addon:externalLinks' };
+const ADDON_KEYS = { cmdClick: 'addon:cmdClick', externalLinks: 'addon:externalLinks', renLinks: 'addon:renLinks' };
 // Whether ⌘-click is actually on (setting and site access). Open pages follow
 // this one value, so revoking access turns them off too.
 const CMD_CLICK_ACTIVE_KEY = 'cmdClickActive';
@@ -87,6 +89,10 @@ chrome.windows.onRemoved.addListener((windowId) => {
 chrome.windows.onFocusChanged.addListener((windowId) => {
   noteFocus(windowId);
   if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshToMainMenu();
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === REN_ALARM) syncRenBridge();
 });
 
 async function handleCommand(command, tab) {
@@ -313,11 +319,11 @@ async function isLittleWindow(windowId) {
 
 // Opens `url` (or the start page) in a new Little Window, or moves an existing
 // tab into one when given `{ tabId }`.
-async function openLittleWindow(url = LITTLE_PAGE, { tabId } = {}) {
+async function openLittleWindow(url = LITTLE_PAGE, { tabId, focused = true } = {}) {
   const win = await chrome.windows.create({
     ...(tabId === undefined ? { url } : { tabId }),
     type: 'popup',
-    focused: true,
+    focused,
     ...(await littleWindowBounds()),
   });
   await updateLittleWindowIds((ids) => [...ids, win.id]);
@@ -449,12 +455,15 @@ function refreshToMainMenu() {
 //
 // cmdClick:      ⌘-click (Ctrl-click) on a link opens it in a Little Window.
 // externalLinks: links you click in other apps open in a Little Window.
+// renLinks:      links Ren hands to this profile open in a Little Window (see
+//                "Links from Ren" below; it needs no access to websites).
 
 async function getAddons() {
   const stored = await chrome.storage.sync.get(Object.values(ADDON_KEYS));
   return {
     cmdClick: Boolean(stored[ADDON_KEYS.cmdClick]),
     externalLinks: Boolean(stored[ADDON_KEYS.externalLinks]),
+    renLinks: Boolean(stored[ADDON_KEYS.renLinks]),
   };
 }
 
@@ -493,6 +502,9 @@ function syncAddons() {
         // Scripts already in open pages switch off through cmdClickActive.
         await chrome.scripting.unregisterContentScripts({ ids: [CMD_CLICK_SCRIPT_ID] });
       }
+
+      if (!addons.renLinks) await removeNativeMessaging();
+      await syncRenBridge();
     })
     .catch((error) => console.error('Chromarc: add-on sync failed', error));
   return addonQueue;
@@ -625,3 +637,252 @@ async function catchLinkFromOtherApp(tab) {
     return false; // Leave the tab where it is.
   }
 }
+
+// ---------------------------------------------------------------------------
+// Links from Ren (add-on, off by default)
+//
+// Ren's desktop app hands this Chrome profile a link before Chrome opens any
+// tab, through Ren's native messaging host (docs/ren-bridge.md). Chromarc
+// opens it straight into a Little Window, so it never shows in your main
+// window first, and the focus-based guess above never sees it: that only
+// looks at tabs in normal windows. Chromarc makes the connection; Ren can't
+// reach a profile that hasn't turned the add-on on. It needs no access to
+// websites, only Chrome's permission to talk to Ren's host.
+//
+// Each link carries an id. Chromarc records the id (never the address) for
+// the rest of this browser session before opening it, so a link Ren sends
+// again after a dropped connection is answered `duplicate`, not opened twice.
+
+const REN_ALARM = 'ren-bridge';
+const REN_STATUS_KEY = 'renBridgeStatus';
+const REN_SEEN_KEY = 'renDeliveredIds';
+const REN_PAUSED_KEY = 'renPausedUntil';
+const REN_INSTANCE_KEY = 'renInstanceId';
+const REN_PROOF_KEY = 'renBridgeProof';
+// Quick retries after a host fails; after these, the alarm tries once a minute.
+// A host that's running while Ren isn't keeps its connection open instead.
+const REN_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 20_000];
+// After Ren says goodbye (a version mismatch), leave that host alone this long.
+const REN_BYE_PAUSE_MS = 60 * 60_000;
+const WORKER_STARTED_AT = Date.now();
+
+// One entry per host: { port, retryTimer, retryIndex, said }.
+const renLinks = new Map();
+// Each host's state for the toolbar popup (summariseRenStates).
+let renStates = {};
+let renBridgeQueue = Promise.resolve();
+// Messages to and from Ren are handled one at a time, in order, so two copies
+// of one link can't both pass the duplicate check.
+let renQueue = Promise.resolve();
+
+function renLink(host) {
+  if (!renLinks.has(host)) renLinks.set(host, { port: undefined, retryTimer: undefined, retryIndex: 0, said: undefined });
+  return renLinks.get(host);
+}
+
+function hasNativeMessaging() {
+  return chrome.permissions.contains({ permissions: ['nativeMessaging'] });
+}
+
+// Gives the permission back once the add-on is off, unless the manifest
+// requires it (the end-to-end tests' copy does).
+async function removeNativeMessaging() {
+  if (chrome.runtime.getManifest().permissions?.includes('nativeMessaging')) return;
+  if (await hasNativeMessaging()) await chrome.permissions.remove({ permissions: ['nativeMessaging'] }).catch(console.error);
+}
+
+// Connects to each Ren host when the add-on is on and allowed, and
+// disconnects otherwise. Runs one at a time.
+function syncRenBridge() {
+  renBridgeQueue = renBridgeQueue
+    .then(async () => {
+      const on = (await getAddons()).renLinks && (await hasNativeMessaging());
+      if (on) {
+        if (!(await chrome.alarms.get(REN_ALARM))) await chrome.alarms.create(REN_ALARM, { periodInMinutes: 1 });
+        const { [REN_PAUSED_KEY]: paused = {} } = await chrome.storage.session.get(REN_PAUSED_KEY);
+        for (const host of REN_HOSTS) {
+          if ((paused[host] ?? 0) > Date.now()) await setRenState(host, 'version');
+          else connectRen(host);
+        }
+      } else {
+        await chrome.alarms.clear(REN_ALARM);
+        for (const host of REN_HOSTS) disconnectRen(host);
+        renStates = {};
+        await chrome.storage.session.remove(REN_PAUSED_KEY);
+        await publishRenStates();
+      }
+    })
+    .catch((error) => console.error('Chromarc: Ren connection update failed', error));
+  return renBridgeQueue;
+}
+
+function connectRen(host) {
+  const link = renLink(host);
+  clearTimeout(link.retryTimer);
+  link.retryTimer = undefined;
+  if (link.port || typeof chrome.runtime.connectNative !== 'function') return;
+  let port;
+  try {
+    port = chrome.runtime.connectNative(host);
+  } catch {
+    setRenState(host, 'waiting');
+    scheduleRenRetry(host);
+    return;
+  }
+  link.port = port;
+  link.said = undefined;
+  // Until Ren says welcome, its host may be running without Ren.
+  setRenState(host, 'waiting');
+  port.onMessage.addListener((message) => receiveFromRen(host, port, message));
+  port.onDisconnect.addListener(() => {
+    // Read even when unused, so Chrome doesn't report it as unchecked.
+    const reason = chrome.runtime.lastError?.message ?? '';
+    if (link.port !== port) return;
+    link.port = undefined;
+    if (link.said === 'bye') return;
+    // Not installed, or doesn't accept this copy of Chromarc: normal for a
+    // Ren app you don't have. Only the minute alarm tries again.
+    if (/not found|forbidden/i.test(reason)) {
+      setRenState(host, 'unavailable');
+      return;
+    }
+    setRenState(host, 'waiting');
+    scheduleRenRetry(host);
+  });
+  renQueue = renQueue.then(() => sayHelloToRen(port)).catch(console.error);
+}
+
+function disconnectRen(host) {
+  const link = renLink(host);
+  clearTimeout(link.retryTimer);
+  link.retryTimer = undefined;
+  link.retryIndex = 0;
+  const port = link.port;
+  link.port = undefined;
+  // Chrome doesn't fire onDisconnect for the side that disconnects.
+  port?.disconnect();
+}
+
+function scheduleRenRetry(host) {
+  const link = renLink(host);
+  if (link.retryTimer !== undefined || link.retryIndex >= REN_RETRY_MS.length) return;
+  const delay = REN_RETRY_MS[link.retryIndex++];
+  link.retryTimer = setTimeout(() => {
+    link.retryTimer = undefined;
+    syncRenBridge();
+  }, delay);
+}
+
+function setRenState(host, state) {
+  renStates = { ...renStates, [host]: state };
+  return publishRenStates();
+}
+
+function publishRenStates() {
+  return chrome.storage.session.set({ [REN_STATUS_KEY]: summariseRenStates(renStates) }).catch(console.error);
+}
+
+// A random id for this profile's copy of Chromarc, so Ren can tell two
+// profiles apart. It says nothing about you.
+async function getRenInstanceId() {
+  const { [REN_INSTANCE_KEY]: stored } = await chrome.storage.local.get(REN_INSTANCE_KEY);
+  if (stored) return stored;
+  const id = crypto.randomUUID();
+  await chrome.storage.local.set({ [REN_INSTANCE_KEY]: id });
+  return id;
+}
+
+async function sayHelloToRen(port) {
+  postToRen(port, {
+    type: 'hello',
+    v: REN_PROTOCOL_VERSION,
+    instanceId: await getRenInstanceId(),
+    startedAt: WORKER_STARTED_AT,
+    version: chrome.runtime.getManifest().version,
+  });
+}
+
+function postToRen(port, message) {
+  try {
+    port.postMessage(message);
+  } catch {
+    // The connection closed. Ren treats an unanswered link as uncertain and never sends it again.
+  }
+}
+
+function receiveFromRen(host, port, message) {
+  renQueue = renQueue
+    .then(() => handleRenMessage(host, port, message))
+    // Never the message itself: it can hold an address.
+    .catch((error) => console.error('Chromarc: a message from Ren failed', error?.name));
+  return renQueue;
+}
+
+async function handleRenMessage(host, port, raw) {
+  const message = parseRenMessage(raw);
+  const link = renLink(host);
+  const live = link.port === port;
+  const reply = (answer) => postToRen(port, answer);
+  switch (message.type) {
+    case 'welcome':
+      if (!live) return;
+      link.said = 'welcome';
+      link.retryIndex = 0;
+      return setRenState(host, 'connected');
+    case 'detached':
+      if (!live) return;
+      link.said = undefined;
+      return setRenState(host, 'waiting');
+    case 'bye': {
+      if (!live) return;
+      link.said = 'bye';
+      const { [REN_PAUSED_KEY]: paused = {} } = await chrome.storage.session.get(REN_PAUSED_KEY);
+      await chrome.storage.session.set({ [REN_PAUSED_KEY]: { ...paused, [host]: Date.now() + REN_BYE_PAUSE_MS } });
+      return setRenState(host, message.reason === 'version' ? 'version' : 'unavailable');
+    }
+    case 'open':
+      return deliverRenLink(message, reply);
+    case 'refuse':
+      return reply({ type: 'result', id: message.id, status: 'refused', reason: message.reason });
+    case 'prove':
+      await chrome.storage.local.set({ [REN_PROOF_KEY]: message.nonce });
+      return reply({ type: 'proved', nonce: message.nonce });
+    case 'ping':
+      return reply({ type: 'pong', ref: message.ref });
+    default:
+      return reply({ type: 'error', reason: message.reason });
+  }
+}
+
+// Answers `received` once the link is recorded and about to open, then one
+// `result`: opened, duplicate, refused or failed.
+async function deliverRenLink({ id, url, focused }, reply) {
+  if (!(await getAddons()).renLinks) return reply({ type: 'result', id, status: 'refused', reason: 'off' });
+  let fresh;
+  try {
+    fresh = await markRenLinkDelivered(id);
+  } catch {
+    return reply({ type: 'result', id, status: 'failed', reason: 'storage' });
+  }
+  if (!fresh) return reply({ type: 'result', id, status: 'duplicate' });
+  reply({ type: 'received', id });
+  try {
+    const win = await openLittleWindow(url, { focused });
+    reply({ type: 'result', id, status: 'opened', windowId: win.id });
+  } catch {
+    reply({ type: 'result', id, status: 'failed', reason: 'window' });
+  }
+}
+
+// False when the id was already delivered this browser session.
+async function markRenLinkDelivered(id) {
+  const { [REN_SEEN_KEY]: seen } = await chrome.storage.session.get(REN_SEEN_KEY);
+  const next = rememberRenId(seen, id);
+  if (!next) return false;
+  await chrome.storage.session.set({ [REN_SEEN_KEY]: next });
+  return true;
+}
+
+// Chrome stops an idle worker and starts it again for the next event, so each
+// start reconnects to Ren if the add-on is on. Last, so every constant above exists.
+syncRenBridge();
