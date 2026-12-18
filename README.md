@@ -19,7 +19,8 @@ Three optional add-ons, off until you turn them on in the toolbar popup:
 - **Links from other apps open in a Little Window**, like a PR link you click in Slack.
 - **Links from Ren open in a Little Window.** [Ren](https://github.com/andrewgeorgemitchell/ren)'s desktop app sends
   links straight to the Chrome profile you choose, before Chrome opens a tab, so nothing shows in your main window
-  first. Ren decides which links come here. See [Links from Ren](docs/ren-bridge.md).
+  first. Ren decides which links come here. With a Ren that supports it, a Little Window's right-click menu
+  offers **Reopen in another Chrome profile**. See [Links from Ren](docs/ren-bridge.md).
 
 It has no tracking or analytics and makes no network requests of its own. Searches you type in a Little Window
 go to the search engine you've chosen in Chrome. See the [privacy policy](PRIVACY.md).

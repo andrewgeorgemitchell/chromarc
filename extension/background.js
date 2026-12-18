@@ -10,6 +10,11 @@ const OFFSCREEN_PAGE = 'offscreen.html';
 const LITTLE_WINDOWS_KEY = 'littleWindowIds';
 const MENU_OPEN_LINK = 'open-link-in-little-window';
 const MENU_TO_MAIN = 'little-window-to-main';
+// "Reopen in another Chrome profile", and one item under it per profile Ren
+// lists (`reopen-in-profile:<host index>:<profile id>`).
+const MENU_REOPEN = 'reopen-in-profile';
+const MENU_REOPEN_ITEM = `${MENU_REOPEN}:`;
+const PAGE_MENU_CONTEXTS = ['page', 'frame', 'selection', 'link', 'image', 'video', 'audio', 'editable'];
 // One storage.sync key per add-on, so two settings pages can't overwrite each
 // other's choice.
 const ADDON_KEYS = { cmdClick: 'addon:cmdClick', externalLinks: 'addon:externalLinks', renLinks: 'addon:renLinks' };
@@ -88,6 +93,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
   noteFocus(windowId);
+  noteRenFocus(windowId);
   if (windowId !== chrome.windows.WINDOW_ID_NONE) refreshToMainMenu();
 });
 
@@ -115,6 +121,10 @@ async function handleMenuClick(info, tab) {
     case MENU_TO_MAIN:
       return littleWindowToMain(tab);
   }
+  if (typeof info.menuItemId === 'string' && info.menuItemId.startsWith(MENU_REOPEN_ITEM)) {
+    const [hostIndex, profileId] = info.menuItemId.slice(MENU_REOPEN_ITEM.length).split(':');
+    return reopenInProfile(tab, Number(hostIndex), profileId);
+  }
 }
 
 function createMenus() {
@@ -128,9 +138,17 @@ function createMenus() {
     chrome.contextMenus.create({
       id: MENU_TO_MAIN,
       title: 'Open in main window',
-      contexts: ['page', 'frame', 'selection', 'link', 'image', 'video', 'audio', 'editable'],
+      contexts: PAGE_MENU_CONTEXTS,
       visible: false,
     });
+    // Its items come from Ren (syncReopenMenu).
+    chrome.contextMenus.create({
+      id: MENU_REOPEN,
+      title: 'Reopen in another Chrome profile',
+      contexts: PAGE_MENU_CONTEXTS,
+      visible: false,
+    });
+    syncReopenMenu();
   });
 }
 
@@ -434,16 +452,20 @@ async function findMainWindow() {
 // Updates run one at a time, and each one checks whichever window is focused
 // when it runs, so a slow update can't leave the item showing in the wrong
 // window.
+// "Reopen in another Chrome profile" shows the same way, and only while Ren
+// has listed profiles to reopen in.
 let menuQueue = Promise.resolve();
+
+const updateMenu = (id, properties) =>
+  new Promise((resolve) => chrome.contextMenus.update(id, properties, () => resolve(void chrome.runtime.lastError)));
 
 function refreshToMainMenu() {
   menuQueue = menuQueue
     .then(async () => {
       const focused = await chrome.windows.getLastFocused().catch(() => undefined);
       const visible = focused ? await isLittleWindow(focused.id) : false;
-      await new Promise((resolve) =>
-        chrome.contextMenus.update(MENU_TO_MAIN, { visible }, () => resolve(void chrome.runtime.lastError)),
-      );
+      await updateMenu(MENU_TO_MAIN, { visible });
+      await updateMenu(MENU_REOPEN, { visible: visible && renReopenTarget() !== undefined });
     })
     .catch(console.error);
   return menuQueue;
@@ -666,7 +688,9 @@ const REN_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 20_000];
 const REN_BYE_PAUSE_MS = 60 * 60_000;
 const WORKER_STARTED_AT = Date.now();
 
-// One entry per host: { port, retryTimer, retryIndex, said }.
+// One entry per host: { port, retryTimer, retryIndex, said, features, profiles }.
+// `features` are the optional parts Ren's welcome listed, and `profiles` the
+// last list Ren sent; both are forgotten when Ren goes away.
 const renLinks = new Map();
 // Each host's state for the toolbar popup (summariseRenStates).
 let renStates = {};
@@ -676,7 +700,9 @@ let renBridgeQueue = Promise.resolve();
 let renQueue = Promise.resolve();
 
 function renLink(host) {
-  if (!renLinks.has(host)) renLinks.set(host, { port: undefined, retryTimer: undefined, retryIndex: 0, said: undefined });
+  if (!renLinks.has(host)) {
+    renLinks.set(host, { port: undefined, retryTimer: undefined, retryIndex: 0, said: undefined, features: [], profiles: [] });
+  }
   return renLinks.get(host);
 }
 
@@ -739,6 +765,7 @@ function connectRen(host) {
     const reason = chrome.runtime.lastError?.message ?? '';
     if (link.port !== port) return;
     link.port = undefined;
+    forgetRenSession(link);
     if (link.said === 'bye') return;
     // Not installed, or doesn't accept this copy of Chromarc: normal for a
     // Ren app you don't have. Only the minute alarm tries again.
@@ -759,8 +786,17 @@ function disconnectRen(host) {
   link.retryIndex = 0;
   const port = link.port;
   link.port = undefined;
+  forgetRenSession(link);
   // Chrome doesn't fire onDisconnect for the side that disconnects.
   port?.disconnect();
+}
+
+// What Ren told this connection holds only while Ren is there.
+function forgetRenSession(link) {
+  const had = link.profiles.length > 0;
+  link.features = [];
+  link.profiles = [];
+  if (had) syncReopenMenu();
 }
 
 function scheduleRenRetry(host) {
@@ -799,6 +835,7 @@ async function sayHelloToRen(port) {
     instanceId: await getRenInstanceId(),
     startedAt: WORKER_STARTED_AT,
     version: chrome.runtime.getManifest().version,
+    features: REN_FEATURES,
   });
 }
 
@@ -828,14 +865,20 @@ async function handleRenMessage(host, port, raw) {
       if (!live) return;
       link.said = 'welcome';
       link.retryIndex = 0;
-      return setRenState(host, 'connected');
+      forgetRenSession(link);
+      link.features = message.features;
+      await setRenState(host, 'connected');
+      if (link.features.includes('active')) await tellRenIfFocused(port);
+      return;
     case 'detached':
       if (!live) return;
       link.said = undefined;
+      forgetRenSession(link);
       return setRenState(host, 'waiting');
     case 'bye': {
       if (!live) return;
       link.said = 'bye';
+      forgetRenSession(link);
       const { [REN_PAUSED_KEY]: paused = {} } = await chrome.storage.session.get(REN_PAUSED_KEY);
       await chrome.storage.session.set({ [REN_PAUSED_KEY]: { ...paused, [host]: Date.now() + REN_BYE_PAUSE_MS } });
       return setRenState(host, message.reason === 'version' ? 'version' : 'unavailable');
@@ -849,6 +892,19 @@ async function handleRenMessage(host, port, raw) {
       return reply({ type: 'proved', nonce: message.nonce });
     case 'ping':
       return reply({ type: 'pong', ref: message.ref });
+    // The optional parts, only from a Ren that listed them in its welcome;
+    // from any other Ren they're as unknown as they are in plain v1.
+    case 'profiles':
+      if (!live || link.said !== 'welcome' || !link.features.includes('profiles')) {
+        return reply({ type: 'error', reason: 'unknown-type' });
+      }
+      link.profiles = message.profiles;
+      return syncReopenMenu();
+    case 'close':
+      if (!live || link.said !== 'welcome' || !link.features.includes('close')) {
+        return reply({ type: 'error', reason: 'unknown-type' });
+      }
+      return closeForRen(message.windowId, reply);
     default:
       return reply({ type: 'error', reason: message.reason });
   }
@@ -881,6 +937,127 @@ async function markRenLinkDelivered(id) {
   if (!next) return false;
   await chrome.storage.session.set({ [REN_SEEN_KEY]: next });
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Chrome profiles, through Ren (optional parts of v1; docs/ren-bridge.md, "Profiles")
+//
+// Chromarc can't see your other Chrome profiles; Ren can. So Ren sends each
+// profile the list of the others, and a Little Window's right-click menu
+// offers "Reopen in another Chrome profile" with one item each. Picking one
+// sends Ren this page's address, then Ren explains that the page reloads and
+// that sign-in and anything unsaved stay behind, opens it in that profile, and
+// only then asks this profile to close the Little Window. If anything goes
+// wrong, the Little Window stays. The address is sent only on that click.
+//
+// Ren also hears when a window in this profile takes focus (`active`, with no
+// window or page), so it can send links to the profile you were last using.
+
+// The connection whose profiles the menu shows: the first host, in
+// REN_HOSTS order, where Ren is attached, can reopen, and listed some.
+function renReopenTarget() {
+  for (const [index, host] of REN_HOSTS.entries()) {
+    const link = renLinks.get(host);
+    if (link?.port && link.said === 'welcome' && link.features.includes('reopen') && link.profiles.length > 0) {
+      return { index, host, link };
+    }
+  }
+  return undefined;
+}
+
+// Menu titles: `&` would underline the next letter on Windows and Linux, and
+// `%s` would be replaced with the selected text.
+const menuTitle = (name) => name.replace(/&/g, '&&').replace(/%/g, '\uFF05');
+
+// Rebuilds the profile items from what Ren sent. Removing the parent removes
+// every item under it, including any left by a worker Chrome stopped.
+function syncReopenMenu() {
+  menuQueue = menuQueue
+    .then(async () => {
+      await new Promise((resolve) => chrome.contextMenus.remove(MENU_REOPEN, () => resolve(void chrome.runtime.lastError)));
+      const create = (properties) =>
+        new Promise((resolve) => chrome.contextMenus.create(properties, () => resolve(void chrome.runtime.lastError)));
+      await create({ id: MENU_REOPEN, title: 'Reopen in another Chrome profile', contexts: PAGE_MENU_CONTEXTS, visible: false });
+      const target = renReopenTarget();
+      for (const profile of target?.link.profiles ?? []) {
+        await create({
+          id: `${MENU_REOPEN_ITEM}${target.index}:${profile.id}`,
+          parentId: MENU_REOPEN,
+          title: menuTitle(profile.name),
+          contexts: PAGE_MENU_CONTEXTS,
+        });
+      }
+    })
+    .catch(console.error);
+  refreshToMainMenu();
+  return menuQueue;
+}
+
+// What the menu reads, for the end-to-end tests.
+async function renReopenMenu() {
+  await menuQueue;
+  const target = renReopenTarget();
+  return target ? target.link.profiles.map((profile) => ({ id: `${MENU_REOPEN_ITEM}${target.index}:${profile.id}`, title: menuTitle(profile.name) })) : [];
+}
+
+// Sends Ren a Little Window's page to reopen in `profileId`. Only from a
+// Little Window showing a web page, and only to a Ren that listed that
+// profile. Chromarc closes nothing here: Ren asks, once the page is open there.
+async function reopenInProfile(tab, hostIndex, profileId) {
+  const host = REN_HOSTS[hostIndex];
+  const link = host === undefined ? undefined : renLinks.get(host);
+  if (!link?.port || link.said !== 'welcome' || !link.features.includes('reopen')) return false;
+  if (!link.profiles.some((profile) => profile.id === profileId)) return false;
+  if (!tab?.url || !(await isLittleWindow(tab.windowId))) return false;
+  const checked = checkRenUrl(tab.url);
+  if (checked.reason) {
+    // The start page, or an address Ren wouldn't take.
+    await flashBadge(tab.id, '!', '#d93025');
+    return false;
+  }
+  postToRen(link.port, { type: 'reopen', ref: crypto.randomUUID(), url: checked.url, profile: profileId, windowId: tab.windowId });
+  return true;
+}
+
+// Closes a Little Window Ren reopened elsewhere. Only a Little Window: any
+// other window id is refused, so Ren can never close your main window.
+async function closeForRen(windowId, reply) {
+  if (!(await isLittleWindow(windowId))) return reply({ type: 'closed', windowId, status: 'refused' });
+  try {
+    await chrome.windows.remove(windowId);
+    reply({ type: 'closed', windowId, status: 'closed' });
+  } catch {
+    reply({ type: 'closed', windowId, status: 'failed' });
+  }
+}
+
+// Whether a window in this profile had focus when Chrome last said. Each
+// profile's Chromarc sees only its own windows, and WINDOW_ID_NONE when you
+// go to another profile or app, so focus coming back from NONE means this
+// profile is the one you're using now.
+let renFocusInProfile;
+
+function noteRenFocus(windowId) {
+  const focused = windowId !== chrome.windows.WINDOW_ID_NONE;
+  const cameIn = focused && renFocusInProfile !== true;
+  renFocusInProfile = focused;
+  if (cameIn) tellRenActive();
+}
+
+function tellRenActive() {
+  for (const host of REN_HOSTS) {
+    const link = renLinks.get(host);
+    if (link?.port && link.said === 'welcome' && link.features.includes('active')) postToRen(link.port, { type: 'active' });
+  }
+}
+
+// On welcome: tells Ren if a window in this profile has focus right now.
+async function tellRenIfFocused(port) {
+  const focused = await chrome.windows.getLastFocused().catch(() => undefined);
+  if (focused?.focused) {
+    renFocusInProfile = true;
+    postToRen(port, { type: 'active' });
+  }
 }
 
 // Chrome stops an idle worker and starts it again for the next event, so each
