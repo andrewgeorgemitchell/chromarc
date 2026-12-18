@@ -34,14 +34,27 @@
         <small>Links you click in Slack, Mail and other apps. The tab shows in your main window for a moment first.</small>
       </span>
     </label>
+    <label class="addon">
+      <input type="checkbox" id="addon-renLinks" />
+      <span>
+        <b>Links from Ren open in a Little Window</b>
+        <small>Ren&#39;s desktop app sends links straight to this Chrome profile, with no tab first.
+          <span id="ren-status"></span></small>
+      </span>
+    </label>
+    <p id="needs-ren" class="note" hidden>
+      Chrome hasn&#39;t allowed Chromarc to talk to Ren yet.
+      <button id="grant-ren" type="button" class="link">Allow</button>
+    </p>
     <p id="needs-access" class="note" hidden>
       Add-ons need access to websites, which Chrome hasn't granted yet.
       <button id="grant" type="button" class="link">Allow access</button>
     </p>
     <p class="note">
-      Turning an add-on on asks Chrome for access to websites. Chromarc only uses it to see link clicks and new
-      tabs' addresses; that information stays on your computer. Your on/off choices sync with your Chrome
-      profile. Turning both off gives the access back.
+      Turning on either of the first two add-ons asks Chrome for access to websites. Chromarc only uses it to see
+      link clicks and new tabs' addresses; that information stays on your computer. Turning both off gives the
+      access back. The Ren add-on asks instead to talk to Ren's desktop app on this computer, and gives that
+      back when you turn it off. Your on/off choices sync with your Chrome profile.
     </p>
     <div class="actions">
       <button id="little" type="button">Open Little Window</button>
