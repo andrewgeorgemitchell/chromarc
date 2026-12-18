@@ -14,6 +14,18 @@ const REN_MAX_URL_LENGTH = 16_384;
 const REN_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 const REN_NONCE_PATTERN = /^ren-proof-[0-9a-f-]{36}$/;
 const REN_REF_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+// Optional parts of v1 (docs/ren-bridge.md, "Profiles"). Each side lists the
+// ones it understands, Chromarc in its hello and Ren in its welcome, and sends
+// a message of one only when the other side listed it too. A side that lists
+// none behaves exactly as plain v1.
+//   profiles  Ren sends the other Chrome profiles a Little Window can reopen in
+//   active    Chromarc tells Ren a window in this profile took focus
+//   reopen    Chromarc asks Ren to reopen a Little Window's page in another profile
+//   close     Ren asks Chromarc to close a Little Window after reopening it
+const REN_FEATURES = ['profiles', 'active', 'reopen', 'close'];
+// At most this many profiles in the reopen menu, each name at most this long.
+const REN_MAX_PROFILES = 16;
+const REN_MAX_PROFILE_NAME = 80;
 
 // RegExp.test would turn a number or an object into a string first.
 function renMatches(pattern, value) {
@@ -38,14 +50,47 @@ function checkRenUrl(value) {
   return { url: url.href };
 }
 
+// The optional parts a welcome lists that Chromarc knows, once each, in
+// Chromarc's order. Anything else, or no list at all, is none.
+function parseRenFeatures(value) {
+  if (!Array.isArray(value)) return [];
+  return REN_FEATURES.filter((feature) => value.includes(feature));
+}
+
+// A profile name to show in a menu: control characters become spaces, runs of
+// space collapse, and it's cut to REN_MAX_PROFILE_NAME. Empty when nothing is left.
+function cleanProfileName(value) {
+  if (typeof value !== 'string') return '';
+  const name = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
+  return [...name].slice(0, REN_MAX_PROFILE_NAME).join('');
+}
+
+// Checks a profiles list. Returns the profiles, or null if any entry is
+// unusable (so a bad list changes nothing rather than half a menu).
+function parseRenProfiles(value) {
+  if (!Array.isArray(value) || value.length > REN_MAX_PROFILES) return null;
+  const profiles = [];
+  const ids = new Set();
+  for (const entry of value) {
+    if (entry === null || typeof entry !== 'object') return null;
+    const name = cleanProfileName(entry.name);
+    if (!renMatches(REN_REF_PATTERN, entry.id) || ids.has(entry.id) || name === '') return null;
+    ids.add(entry.id);
+    profiles.push({ id: entry.id, name });
+  }
+  return profiles;
+}
+
 // Checks one message from Ren. Returns one of:
-//   { type: 'welcome', v }                Ren itself is attached
+//   { type: 'welcome', v, features }      Ren itself is attached, with the optional parts it knows
 //   { type: 'detached' }                   Ren went away; its host stays connected and waits for it
 //   { type: 'bye', reason }               Ren won't talk to this Chromarc; the host closes the port
 //   { type: 'open', id, url, focused }    open `url` in a Little Window
 //   { type: 'refuse', id, reason }        an open Chromarc won't carry out: answer a refused result
 //   { type: 'prove', nonce }              write `nonce` where Ren can find this profile
 //   { type: 'ping', ref }                 answer { type: 'pong', ref }
+//   { type: 'profiles', profiles }        the profiles this profile's Little Windows can reopen in
+//   { type: 'close', windowId }           close that Little Window (after Ren reopened its page)
 //   { type: 'invalid', reason }           anything else
 function parseRenMessage(message) {
   if (message === null || typeof message !== 'object' || Array.isArray(message) || typeof message.type !== 'string') {
@@ -53,7 +98,17 @@ function parseRenMessage(message) {
   }
   switch (message.type) {
     case 'welcome':
-      return Number.isInteger(message.v) ? { type: 'welcome', v: message.v } : { type: 'invalid', reason: 'malformed' };
+      return Number.isInteger(message.v)
+        ? { type: 'welcome', v: message.v, features: parseRenFeatures(message.features) }
+        : { type: 'invalid', reason: 'malformed' };
+    case 'profiles': {
+      const profiles = parseRenProfiles(message.profiles);
+      return profiles ? { type: 'profiles', profiles } : { type: 'invalid', reason: 'profiles' };
+    }
+    case 'close':
+      return Number.isSafeInteger(message.windowId) && message.windowId >= 0
+        ? { type: 'close', windowId: message.windowId }
+        : { type: 'invalid', reason: 'window' };
     case 'detached':
       return { type: 'detached' };
     case 'bye':

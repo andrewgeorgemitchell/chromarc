@@ -87,7 +87,7 @@ test('a non-boolean focused is malformed', () => {
 });
 
 test('welcome, detached and bye', () => {
-  assert.deepEqual(parse({ type: 'welcome', v: 1 }), { type: 'welcome', v: 1 });
+  assert.deepEqual(parse({ type: 'welcome', v: 1 }), { type: 'welcome', v: 1, features: [] });
   assert.deepEqual(parse({ type: 'welcome' }), { type: 'invalid', reason: 'malformed' });
   assert.deepEqual(parse({ type: 'detached' }), { type: 'detached' });
   assert.deepEqual(parse({ type: 'bye', reason: 'version' }), { type: 'bye', reason: 'version' });
@@ -102,6 +102,61 @@ test('prove takes only a Ren proof nonce; ping takes a short ref', () => {
   }
   assert.deepEqual(parse({ type: 'ping', ref: 'r1' }), { type: 'ping', ref: 'r1' });
   assert.deepEqual(parse({ type: 'ping' }), { type: 'invalid', reason: 'ref' });
+});
+
+test("Chromarc offers the optional profile parts, and a welcome keeps only the ones it knows", () => {
+  assert.deepEqual(plain(vm.runInContext('REN_FEATURES', context)), ['profiles', 'active', 'reopen', 'close']);
+  assert.deepEqual(parse({ type: 'welcome', v: 1, features: ['close', 'reopen', 'teleport', 'reopen', 7] }), {
+    type: 'welcome',
+    v: 1,
+    features: ['reopen', 'close'],
+  });
+  for (const features of [undefined, 'reopen', { reopen: true }, null]) {
+    assert.deepEqual(parse({ type: 'welcome', v: 1, features }).features, [], JSON.stringify(features));
+  }
+});
+
+test('profiles: up to 16, each with a short id and a name, cleaned for a menu', () => {
+  assert.deepEqual(
+    parse({
+      type: 'profiles',
+      profiles: [
+        { id: 'p1', name: 'Work' },
+        { id: 'p_2', name: '  Home\n\t(andrew@example.com)\u0007 ', extra: 'ignored' },
+      ],
+    }),
+    {
+      type: 'profiles',
+      profiles: [
+        { id: 'p1', name: 'Work' },
+        { id: 'p_2', name: 'Home (andrew@example.com)' },
+      ],
+    },
+  );
+  assert.deepEqual(parse({ type: 'profiles', profiles: [] }), { type: 'profiles', profiles: [] });
+  assert.equal(parse({ type: 'profiles', profiles: [{ id: 'p', name: 'x'.repeat(200) }] }).profiles[0].name.length, 80);
+  const many = Array.from({ length: 17 }, (_, i) => ({ id: `p${i}`, name: `P${i}` }));
+  assert.equal(parse({ type: 'profiles', profiles: many.slice(0, 16) }).profiles.length, 16);
+  for (const profiles of [
+    many,
+    undefined,
+    'Work',
+    [{ id: 'has space', name: 'A' }],
+    [{ id: 'p1', name: 'A' }, { id: 'p1', name: 'B' }],
+    [{ id: 'p1', name: ' \n ' }],
+    [{ id: 'p1' }],
+    [null],
+    [{ id: 'x'.repeat(65), name: 'A' }],
+  ]) {
+    assert.deepEqual(parse({ type: 'profiles', profiles }), { type: 'invalid', reason: 'profiles' }, JSON.stringify(profiles));
+  }
+});
+
+test('close takes one window id', () => {
+  assert.deepEqual(parse({ type: 'close', windowId: 42 }), { type: 'close', windowId: 42 });
+  for (const windowId of [undefined, -1, 1.5, '42', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(parse({ type: 'close', windowId }), { type: 'invalid', reason: 'window' }, String(windowId));
+  }
 });
 
 test('anything else is invalid', () => {

@@ -1,6 +1,6 @@
 # Chromarc privacy policy
 
-Last updated: December 18, 2026 (v0.3.0)
+Last updated: December 18, 2026 (v0.4.0)
 
 Chromarc's developer doesn't collect, receive, store or sell any data about you or your browsing. Chromarc has
 no servers, analytics or tracking, and makes no network requests of its own.
@@ -29,7 +29,11 @@ What Chromarc handles:
   computer through Chrome's native messaging, and opens the web links Ren sends in a Little Window. For the rest
   of the browser session it keeps the ids of the links it opened (not their addresses), so a link is never
   opened twice. It keeps a random id for this profile so Ren can tell your Chrome profiles apart. It sends Ren
-  nothing about your pages, history or cookies: only whether each link opened. Nothing leaves your computer.
+  nothing about your history or cookies: whether each link opened, and, with a Ren that supports profiles, that a
+  window in this profile took focus (no window or page). When you pick **Reopen in another Chrome profile** in a
+  Little Window, it sends Ren that Little Window's address, so Ren can open it in the profile you picked. Ren
+  sends the names of your other Chrome profiles for that menu, and Chromarc keeps them only while Ren is
+  connected. Nothing leaves your computer.
 - **Window focus timing.** Chromarc keeps the time Chrome's windows last gained or lost focus, for the current
   browser session only (`chrome.storage.session`, cleared when Chrome quits). It does this whether or not the
   add-ons are on, and it never leaves your computer.

@@ -233,6 +233,7 @@ try {
     assert.match(hello.instanceId, /^[0-9a-f-]{36}$/);
     assert.equal(hello.version, manifest.version);
     assert.equal(typeof hello.startedAt, 'number');
+    assert.deepEqual(hello.features, ['profiles', 'active', 'reopen', 'close']);
     // The second host isn't installed: that's normal, and doesn't hide the first.
     assert.equal(await status(), 'waiting');
     send(ren1, { type: 'welcome', v: 1 });
@@ -413,11 +414,129 @@ try {
     assert.equal(await call(async () => (await chrome.storage.local.get('renBridgeProof')).renBridgeProof), nonce);
   });
 
+  const errorsFrom = (connection) => connection.messages.filter((m) => m.type === 'error').length;
+  const reopenMenu = () => call(() => renReopenMenu());
+  // A loaded Little Window for `path`, delivered by Ren.
+  async function littleWindowAt(path, id) {
+    const url = `${origin}${path}`;
+    await deliver(ren1, id, url);
+    const [windowId] = await popupsWithUrl(url);
+    const [tab] = await until(async () => {
+      const tabs = await call((w) => chrome.tabs.query({ windowId: w }), windowId);
+      return tabs[0]?.status === 'complete' && tabs;
+    }, 'the page to load');
+    return { url, windowId, tab };
+  }
+
+  await step('Profiles: a plain v1 Ren gets no reopen menu, and profiles and close stay unknown to it', async () => {
+    const before = errorsFrom(ren1);
+    send(ren1, { type: 'profiles', profiles: [{ id: 'work', name: 'Work' }] });
+    send(ren1, { type: 'close', windowId: 1 });
+    await until(() => errorsFrom(ren1) === before + 2, 'two errors');
+    assert.deepEqual(ren1.messages.filter((m) => m.type === 'error').slice(-2).map((m) => m.reason), ['unknown-type', 'unknown-type']);
+    assert.deepEqual(await reopenMenu(), []);
+  });
+
+  await step('Profiles: a Ren that lists them gets one reopen item per profile', async () => {
+    send(ren1, { type: 'welcome', v: 1, features: ['profiles', 'active', 'reopen', 'close'] });
+    send(ren1, { type: 'profiles', profiles: [{ id: 'work', name: 'Work & Co' }, { id: 'home', name: 'Home 100%' }] });
+    const menu = await until(async () => {
+      const items = await reopenMenu();
+      return items.length === 2 && items;
+    }, 'the reopen menu');
+    assert.deepEqual(menu, [
+      { id: 'reopen-in-profile:0:work', title: 'Work && Co' },
+      { id: 'reopen-in-profile:0:home', title: 'Home 100\uFF05' },
+    ]);
+    // A bad list changes nothing.
+    const before = errorsFrom(ren1);
+    send(ren1, { type: 'profiles', profiles: [{ id: 'bad id', name: 'X' }] });
+    await until(() => errorsFrom(ren1) === before + 1, 'an error');
+    assert.equal(ren1.messages.filter((m) => m.type === 'error').at(-1).reason, 'profiles');
+    assert.equal((await reopenMenu()).length, 2);
+  });
+
+  let reopened;
+  await step("Profiles: Reopen sends Ren the Little Window's page, loads nothing, and keeps the window", async () => {
+    reopened = await littleWindowAt('/ren/reopen?step=2', 'link-reopen-1');
+    const mark = await createdCount();
+    assert.equal(await call((t) => handleMenuClick({ menuItemId: 'reopen-in-profile:0:work' }, t), reopened.tab), true);
+    const message = await until(() => ren1.messages.find((m) => m.type === 'reopen'), 'the reopen request');
+    assert.deepEqual(Object.keys(message).sort(), ['profile', 'ref', 'type', 'url', 'windowId']);
+    assert.equal(message.url, reopened.url);
+    assert.equal(message.profile, 'work');
+    assert.equal(message.windowId, reopened.windowId);
+    assert.match(message.ref, /^[0-9a-f-]{36}$/);
+    await pause(300);
+    assert.equal(hits['/ren/reopen?step=2'], 1, 'Chromarc never reloads it');
+    assert.deepEqual(await createdSince(mark), []);
+    assert.equal((await popupsWithUrl(reopened.url)).length, 1, 'the original stays until Ren asks');
+  });
+
+  await step('Profiles: Reopen is refused for a profile Ren never listed, a normal window and the start page', async () => {
+    const sent = () => ren1.messages.filter((m) => m.type === 'reopen').length;
+    const before = sent();
+    assert.equal(await call((t) => handleMenuClick({ menuItemId: 'reopen-in-profile:0:nobody' }, t), reopened.tab), false);
+    assert.equal(await call((t) => handleMenuClick({ menuItemId: 'reopen-in-profile:1:work' }, t), reopened.tab), false);
+    const normal = await call(async (u) => {
+      const w = await chrome.windows.create({ url: u, type: 'normal', focused: false });
+      return (await chrome.tabs.query({ windowId: w.id }))[0];
+    }, `${origin}/ren/normal`);
+    await until(async () => (await call((id) => chrome.tabs.get(id), normal.id)).url, 'the normal tab');
+    const normalTab = await call((id) => chrome.tabs.get(id), normal.id);
+    assert.equal(await call((t) => handleMenuClick({ menuItemId: 'reopen-in-profile:0:work' }, t), normalTab), false);
+    const start = await call(async () => (await chrome.tabs.query({ windowId: (await openLittleWindow()).id }))[0]);
+    const startTab = await until(async () => {
+      const t = await call((id) => chrome.tabs.get(id), start.id);
+      return t.url && t;
+    }, 'the start page');
+    assert.equal(await call((t) => handleMenuClick({ menuItemId: 'reopen-in-profile:0:work' }, t), startTab), false);
+    await pause(300);
+    assert.equal(sent(), before);
+    await call((ids) => Promise.all(ids.map((id) => chrome.windows.remove(id))), [normalTab.windowId, startTab.windowId]);
+  });
+
+  await step('Profiles: close closes a Little Window, and refuses any other window', async () => {
+    const normal = await call(async (u) => (await chrome.windows.create({ url: u, type: 'normal', focused: false })).id, `${origin}/ren/keep`);
+    const closedReplies = () => ren1.messages.filter((m) => m.type === 'closed');
+    send(ren1, { type: 'close', windowId: normal });
+    send(ren1, { type: 'close', windowId: 987654 });
+    await until(() => closedReplies().length >= 2, 'two answers');
+    assert.deepEqual(closedReplies().slice(-2), [
+      { type: 'closed', windowId: normal, status: 'refused' },
+      { type: 'closed', windowId: 987654, status: 'refused' },
+    ]);
+    assert.equal(await call((id) => chrome.windows.get(id).then(() => true, () => false), normal), true, 'the normal window stays');
+    send(ren1, { type: 'close', windowId: reopened.windowId });
+    await until(() => closedReplies().length >= 3, 'the answer');
+    assert.deepEqual(closedReplies().at(-1), { type: 'closed', windowId: reopened.windowId, status: 'closed' });
+    await until(async () => (await popupsWithUrl(reopened.url)).length === 0, 'the Little Window to close');
+    assert.equal(hits['/ren/reopen?step=2'], 1);
+    await call((id) => chrome.windows.remove(id), normal);
+  });
+
+  await step('Profiles: Ren hears once when focus comes into this profile, with no window or page', async () => {
+    const actives = () => ren1.messages.filter((m) => m.type === 'active');
+    const before = actives().length;
+    const windowId = await call(async () => (await chrome.windows.getAll())[0].id);
+    await call((id) => {
+      noteRenFocus(chrome.windows.WINDOW_ID_NONE);
+      noteRenFocus(id);
+      noteRenFocus(id);
+    }, windowId);
+    await until(() => actives().length === before + 1, 'one active');
+    assert.deepEqual(actives().at(-1), { type: 'active' });
+    await call(() => noteRenFocus(chrome.windows.WINDOW_ID_NONE));
+    await pause(300);
+    assert.equal(actives().length, before + 1, 'nothing when focus leaves');
+  });
+
   await step('Ren: a version goodbye closes the connection and Chromarc leaves the host alone', async () => {
     const pidsBefore = hostPids().size;
     send(ren1, { type: 'bye', reason: 'version' });
     await until(() => ren1.closed, 'the host to close');
     await until(async () => (await status()) === 'version', 'version status');
+    assert.deepEqual(await reopenMenu(), [], 'the profiles go with Ren');
     await call(() => syncRenBridge()); // what the minute alarm does
     await pause(2500);
     assert.equal(hostPids().size, pidsBefore, 'no reconnect');
