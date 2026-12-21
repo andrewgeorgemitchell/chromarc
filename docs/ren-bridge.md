@@ -110,8 +110,9 @@ What Ren can conclude from the answers:
 
 Optional parts of v1, for choosing and switching profiles. Each side lists the parts it knows: Chromarc in its
 `hello`'s `features`, Ren in its `welcome`'s. A side sends a part's messages only when the other side listed
-it too. Chromarc answers `profiles` and `close` from a Ren that didn't list them with
-`{ type: 'error', reason: 'unknown-type' }`, exactly as plain v1 does, and a Ren that lists nothing sees plain v1.
+it too. Chromarc answers a well-formed `profiles` or `close` from a Ren that didn't list them with
+`{ type: 'error', reason: 'unknown-type' }`, as plain v1 does; a malformed one gets the reason `profiles` or `window`
+instead. A Ren that lists nothing sees plain v1.
 
 | Part | What it does |
 | --- | --- |
