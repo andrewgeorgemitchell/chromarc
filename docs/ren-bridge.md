@@ -56,23 +56,28 @@ Each message is one JSON object. Chrome frames them on the host's stdio.
 
 | Message | When |
 | --- | --- |
-| `{ type: 'hello', v: 1, instanceId, startedAt, version }` | First, on every connection. `instanceId` is a random UUID kept in this profile's `chrome.storage.local`; `startedAt` is when this worker started (ms); `version` is Chromarc's. |
+| `{ type: 'hello', v: 1, instanceId, startedAt, version, features }` | First, on every connection. `instanceId` is a random UUID kept in this profile's `chrome.storage.local`; `startedAt` is when this worker started (ms); `version` is Chromarc's; `features` lists the [optional parts](#profiles) it knows. |
 | `{ type: 'received', id }` | The link is recorded and about to open. |
 | `{ type: 'result', id, status, windowId?, reason? }` | One per `open`. `status` is `opened` (with the Little Window's `windowId`), `duplicate`, `refused` (with `reason`) or `failed` (with `reason`). |
 | `{ type: 'proved', nonce }` | After a `prove`. |
 | `{ type: 'pong', ref }` | After a `ping`. |
-| `{ type: 'error', reason }` | A message Chromarc can't use and can't tie to a link: `malformed`, `unknown-type`, `id` (an `open` with no id to echo), `nonce`, `ref`. |
+| `{ type: 'active' }` | A window in this profile took focus ([optional](#profiles)). |
+| `{ type: 'reopen', ref, url, profile, windowId }` | You picked a profile under **Reopen in another Chrome profile** in a Little Window ([optional](#profiles)). |
+| `{ type: 'closed', windowId, status }` | After a `close` ([optional](#profiles)): `closed`, `refused` (not a Little Window) or `failed`. |
+| `{ type: 'error', reason }` | A message Chromarc can't use and can't tie to a link: `malformed`, `unknown-type`, `id` (an `open` with no id to echo), `nonce`, `ref`, `profiles`, `window`. |
 
 ### Ren to Chromarc
 
 | Message | What Chromarc does |
 | --- | --- |
-| `{ type: 'welcome', v: 1 }` | Ren is attached. Chromarc shows it as connected. |
+| `{ type: 'welcome', v: 1, features? }` | Ren is attached. Chromarc shows it as connected. `features` lists the [optional parts](#profiles) Ren knows. |
 | `{ type: 'detached' }` | Sent by the host when Ren goes away. Chromarc shows "Waiting for Ren to open". |
 | `{ type: 'bye', reason }` | Ren won't talk to this Chromarc (`reason: 'version'` for an unsupported `v`), and the host closes the connection. Chromarc shows the version mismatch and stays off that host for an hour. |
 | `{ type: 'open', id, url, focused? }` | Opens `url` in a new Little Window with `openLittleWindow(url)`. `focused` defaults to `true`. |
 | `{ type: 'prove', nonce }` | Writes `{ renBridgeProof: nonce }` to `chrome.storage.local`, then answers `proved`. Ren finds the profile folder holding that nonce (`<profile>/Local Extension Settings/<id>/`), which tells it which profile this connection belongs to. |
 | `{ type: 'ping', ref }` | Answers `pong`. |
+| `{ type: 'profiles', profiles: [{ id, name }] }` | The other profiles this profile's Little Windows can reopen in, replacing the last list ([optional](#profiles)). |
+| `{ type: 'close', windowId }` | Closes that Little Window, after Ren reopened its page elsewhere ([optional](#profiles)). |
 
 Rules for `open`, each answered `{ type: 'result', id, status: 'refused', reason }` and opening nothing:
 
@@ -101,6 +106,45 @@ What Ren can conclude from the answers:
 - **`failed`:** Chrome refused to make the window (`reason: 'window'`), or Chromarc couldn't record the id
   (`reason: 'storage'`). Nothing opened.
 
+## Profiles
+
+Optional parts of v1, for choosing and switching profiles. Each side lists the parts it knows: Chromarc in its
+`hello`'s `features`, Ren in its `welcome`'s. A side sends a part's messages only when the other side listed
+it too. Chromarc answers a well-formed `profiles` or `close` from a Ren that didn't list them with
+`{ type: 'error', reason: 'unknown-type' }`, as plain v1 does; a malformed one gets the reason `profiles` or `window`
+instead. A Ren that lists nothing sees plain v1.
+
+| Part | What it does |
+| --- | --- |
+| `profiles` | Ren sends each profile the others it can reopen in. |
+| `active` | Chromarc tells Ren when a window in this profile takes focus. |
+| `reopen` | A Little Window's right-click menu offers **Reopen in another Chrome profile**. |
+| `close` | Ren closes the original Little Window once the page is open in the other profile. |
+
+**The menu.** While a Little Window has focus and Ren has sent profiles to a host that lists `reopen`, its
+right-click menu shows **Reopen in another Chrome profile**, with one item per profile, in Ren's order. Only the
+first host (Ren QA's, then the stable app's) that qualifies fills it. Each list replaces the last. It's forgotten
+when Ren goes away (`detached`, `bye`, or the connection dropping). `profiles` holds at most 16 entries, each with an
+`id` matching `/^[A-Za-z0-9_-]{1,64}$/`, unique, and a `name`. Control characters in a name become spaces, and it's
+cut to 80 characters. One bad entry refuses the whole list (`error`, `profiles`), and the last good list stays.
+
+**Reopening.** Picking a profile sends Ren `{ type: 'reopen', ref, url, profile, windowId }`: a random `ref`
+(a UUID), the Little Window's current address, the profile's id from Ren's list, and the Little Window's id.
+Chromarc sends it only from a Little Window showing an `http:` or `https:` page (not its start page) within the
+16384-character cap, and only for a profile in the current list. It loads nothing and closes nothing. Ren then
+explains that the page loads again in the other profile and that sign-in and anything unsaved stay behind, and asks
+first. Once that profile answers `opened`, Ren sends this profile `close` for the original. If you cancel, or the
+other profile doesn't open it, the original stays.
+
+**Closing.** `close` closes the window only if it's a Little Window, and answers `closed`. Any other window id is
+`refused`, so Ren can never close a main window. `windowId` must be a non-negative integer (`error`, `window`).
+
+**Last active profile.** Each profile's Chromarc sees only its own windows. Focus moving to another profile or
+another app looks like "no window" to it. So when focus comes into one of its windows from no window, it sends
+`{ type: 'active' }`, with no window or page, to each Ren that listed `active`. When Ren says welcome, it also
+sends one if a window in this profile has focus right then. Ren uses the newest `active` to pick the profile you
+were last using. Nothing is sent when focus leaves, or moves between windows of one profile.
+
 ## What stays the same
 
 - Delivered links open with the same `openLittleWindow` as every other Little Window. **Open in main window**
@@ -113,8 +157,9 @@ What Ren can conclude from the answers:
 
 ## Privacy
 
-Chromarc sends Ren only the messages above: no page addresses, history or cookies, and nothing about which pages
-are open. It never stores a link's address. Errors are logged without the message that caused them.
+Chromarc sends Ren only the messages above: no history or cookies, and nothing about which pages are open. It
+sends a page's address only when you pick a profile under **Reopen in another Chrome profile**, and only that
+Little Window's. When a window in this profile takes focus, it says only that. It never stores a link's address. Errors are logged without the message that caused them.
 
 ## Testing
 
